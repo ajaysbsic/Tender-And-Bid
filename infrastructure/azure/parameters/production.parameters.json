@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": {
+      "value": "tabms-production-env"
+    },
+    "logAnalyticsWorkspaceName": {
+      "value": "tabms-production-law"
+    },
+    "apiAppName": {
+      "value": "tabms-api-production"
+    },
+    "frontendAppName": {
+      "value": "tabms-frontend-production"
+    },
+    "apiImage": {
+      "value": "REPLACE_WITH_ACR/tabms-api:latest"
+    },
+    "frontendImage": {
+      "value": "REPLACE_WITH_ACR/tabms-frontend:latest"
+    }
+  }
+}

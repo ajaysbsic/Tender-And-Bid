@@ -1,0 +1,128 @@
+version: '3.8'
+
+services:
+  # SQL Server - Multi-tenant database
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: tabms-mssql
+    environment:
+      SA_PASSWORD: "YourStrong@Password123"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    healthcheck:
+      test: [ "CMD", "/opt/mssql-tools/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "YourStrong@Password123", "-Q", "SELECT 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tabms-network
+
+  # Redis - Cache & Hangfire job storage
+  redis:
+    image: redis:latest
+    container_name: tabms-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tabms-network
+
+  # Azure Service Bus Emulator (for async messaging in cloud)
+  azure-service-bus:
+    image: mcr.microsoft.com/azure-service-bus-emulator:latest
+    container_name: tabms-servicebus
+    ports:
+      - "5672:5672"
+    environment:
+      ACCEPT_EULA: "Y"
+    networks:
+      - tabms-network
+    profiles:
+      - cloud-simulation
+
+  # .NET 8 API - Modular Monolith
+  tabms-api:
+    build:
+      context: .
+      dockerfile: backend/TABMS.API/Dockerfile
+    container_name: tabms-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Logging__LogLevel__Default: Information
+      ConnectionStrings__DefaultConnection: "Server=mssql;Database=TabmsDb;User Id=sa;Password=YourStrong@Password123;TrustServerCertificate=true;"
+      ConnectionStrings__Redis: "redis:6379"
+      Jwt__SecretKey: "your-super-secret-key-min-32-characters-for-HS256-dev-only"
+      Jwt__Issuer: "TABMS.API"
+      Jwt__Audience: "TABMS.Client"
+      OpenAI__ApiKey: "${OPENAI_API_KEY:-}"
+      OpenAI__Endpoint: "${OPENAI_ENDPOINT:-}"
+    ports:
+      - "8080:8080"
+    depends_on:
+      mssql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend/TABMS.API/src:/app/src
+    networks:
+      - tabms-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Angular 18 SPA - Dark Theme Frontend
+  tabms-frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: tabms-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - tabms-api
+    environment:
+      API_URL: "http://localhost:8080/api"
+    networks:
+      - tabms-network
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O-", "http://localhost/" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Hangfire Dashboard (for background job monitoring)
+  # Accessible at http://localhost:8080/hangfire
+  # No separate container needed - runs within tabms-api
+
+networks:
+  tabms-network:
+    driver: bridge
+
+volumes:
+  mssql_data:
+  redis_data:
+
+# Development Notes:
+# 1. Start all: docker-compose up -d
+# 2. Stop all: docker-compose down
+# 3. View logs: docker-compose logs -f [service-name]
+# 4. Access:
+#    - API: http://localhost:8080
+#    - Frontend: http://localhost
+#    - Hangfire: http://localhost:8080/hangfire
+#    - SQL Server: localhost:1433 (user: sa, password: YourStrong@Password123)
+#    - Redis: localhost:6379
+#
+# For production, use Azure Container Apps with proper secret management

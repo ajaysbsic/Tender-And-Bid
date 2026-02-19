@@ -1,0 +1,98 @@
+node_modules/
+dist/
+coverage/
+.angular/
+out-tsc/
+.cache/
+
+# .NET
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.DotSettings.user
+TestResults/
+*.trx
+
+# Python (helper scripts/tools)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Database
+*.mdf
+*.ldf
+*.db
+*.sqlite
+
+# Environment
+.env
+.env.local
+.env.*.local
+.envrc
+
+# Secrets
+secrets.json
+*.secrets.json
+
+# Local storage and runtime outputs
+storage/
+backend/TABMS.API/storage/
+backend/TABMS.API/logs/
+frontend/.angular/cache/
+frontend/.sass-cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+.DS_Store?
+._*
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary
+tmp/
+temp/
+*.tmp
+
+# Docker
+.dockerignore
+docker-compose.override.yml
+
+# Certificates
+*.pfx
+*.pem
+*.key
+
+# Configuration overrides
+appsettings.Development.json
+appsettings.Production.json
+
+# Build outputs
+publish/
+artifacts/
+*.nupkg
+*.snupkg
+
+# Terraform state (if used locally)
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl

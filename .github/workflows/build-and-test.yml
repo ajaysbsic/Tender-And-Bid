@@ -1,0 +1,102 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        node-version: [20.x]
+        dotnet-version: ['8.0.x']
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Full history for SonarQube analysis
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ matrix.dotnet-version }}
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node-version }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+
+    # Backend Build
+    - name: Restore NuGet packages
+      run: dotnet restore backend/TABMS.API/TABMS.API.csproj
+
+    - name: Restore test projects
+      run: |
+        dotnet restore backend/tests/TABMS.Unit.Tests/TABMS.Unit.Tests.csproj
+        dotnet restore backend/tests/TABMS.Integration.Tests/TABMS.Integration.Tests.csproj
+        dotnet restore backend/tests/TABMS.E2E.Tests/TABMS.E2E.Tests.csproj
+
+    - name: Build .NET API
+      run: dotnet build backend/TABMS.API/TABMS.API.csproj --configuration Release --no-restore
+
+    - name: Run Unit Tests
+      run: dotnet test backend/tests/TABMS.Unit.Tests/TABMS.Unit.Tests.csproj --configuration Release --logger "trx" --collect:"XPlat Code Coverage"
+
+    - name: Run Integration Tests
+      run: dotnet test backend/tests/TABMS.Integration.Tests/TABMS.Integration.Tests.csproj --configuration Release --logger "trx"
+
+    - name: Run E2E Tests
+      run: dotnet test backend/tests/TABMS.E2E.Tests/TABMS.E2E.Tests.csproj --configuration Release --logger "trx"
+
+    # Frontend Build
+    - name: Install Angular Dependencies
+      run: npm ci
+      working-directory: frontend
+
+    - name: Build Angular Application
+      run: npm run build:prod
+      working-directory: frontend
+
+    - name: Run Angular Tests
+      run: npm test -- --no-watch --code-coverage
+      working-directory: frontend
+
+    # Code Quality
+    - name: SonarQube Analysis
+      uses: sonarsource/sonarqube-scan-action@master
+      env:
+        SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      if: env.SONAR_TOKEN != ''
+
+    - name: Upload Coverage Reports
+      uses: codecov/codecov-action@v3
+      with:
+        files: ./coverage/lcov.info,./backend/**/coverage.opencover.xml
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: false
+
+    # Artifact Upload
+    - name: Upload Test Results
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-results-${{ matrix.dotnet-version }}
+        path: |
+          **/TestResults/
+          frontend/coverage/
+
+    - name: Upload Build Artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: build-artifacts
+        path: |
+          backend/TABMS.API/bin/Release/
+          frontend/dist/

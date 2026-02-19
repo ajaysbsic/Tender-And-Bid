@@ -1,0 +1,39 @@
+name: Deploy to Staging
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ develop ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Azure Login
+      uses: azure/login@v2
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: What-if validation (staging)
+      run: |
+        az deployment group what-if \
+          --resource-group "${{ secrets.AZURE_STAGING_RG }}" \
+          --template-file infrastructure/azure/bicep/main.bicep \
+          --parameters @infrastructure/azure/parameters/staging.parameters.json
+
+    - name: Deploy Bicep (staging)
+      run: |
+        az deployment group create \
+          --resource-group "${{ secrets.AZURE_STAGING_RG }}" \
+          --template-file infrastructure/azure/bicep/main.bicep \
+          --parameters @infrastructure/azure/parameters/staging.parameters.json
+
+    - name: Deployment summary
+      run: |
+        echo "## Staging Deployment" >> $GITHUB_STEP_SUMMARY
+        echo "- Resource Group: ${{ secrets.AZURE_STAGING_RG }}" >> $GITHUB_STEP_SUMMARY
+        echo "- Template: infrastructure/azure/bicep/main.bicep" >> $GITHUB_STEP_SUMMARY

@@ -1,0 +1,19 @@
+name: Performance Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  k6-smoke:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup k6
+      uses: grafana/setup-k6-action@v1
+
+    - name: Run k6 smoke test
+      env:
+        BASE_URL: ${{ secrets.PERF_BASE_URL }}
+      run: k6 run infrastructure/scripts/performance/smoke.js
