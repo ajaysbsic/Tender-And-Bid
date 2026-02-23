@@ -86,7 +86,7 @@ jobs:
     # Artifact Upload
     - name: Upload Test Results
       if: always()
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v4
       with:
         name: test-results-${{ matrix.dotnet-version }}
         path: |
@@ -94,7 +94,7 @@ jobs:
           frontend/coverage/
 
     - name: Upload Build Artifacts
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v4
       with:
         name: build-artifacts
         path: |
