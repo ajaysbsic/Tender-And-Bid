@@ -102,6 +102,9 @@ public class TenderAnalysis : TenantEntity
 {
     public required Guid TenderId { get; set; }
     public string? ScopeSummary { get; set; }
+    // Detailed narrative summary produced by AI (2–3 pages). Stored as plain text.
+    public string? DetailedSummary { get; set; }
+    public DateTime? SummaryGeneratedAt { get; set; }
     public decimal? EstimatedValue { get; set; }
     public double FitScore { get; set; } // 0-100
     public string? FitAssessment { get; set; } // High, Medium, Low

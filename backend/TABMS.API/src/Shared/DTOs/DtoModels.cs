@@ -27,8 +27,7 @@ public class CreateTenderRequest
     [Range(1, double.MaxValue, ErrorMessage = "Budget must be greater than 0")]
     public decimal Budget { get; set; }
 
-    [Required(ErrorMessage = "Tender deadline is required")]
-    public DateTime TenderDeadline { get; set; }
+    public DateTime? TenderDeadline { get; set; }
 
     [StringLength(500)]
     public string? Description { get; set; }
@@ -379,6 +378,16 @@ public class LotamWinnerDto
     public string PrimaryIndustry { get; set; } = string.Empty;
 }
 
+public class LotamCompanyEligibilityDto
+{
+    public string CompanyName { get; set; } = string.Empty;
+    public bool IsEligible { get; set; }
+    public decimal MatchScore { get; set; }
+    public List<string> MatchedRequirements { get; set; } = new();
+    public List<string> MissingRequirements { get; set; } = new();
+    public List<string> Reasons { get; set; } = new();
+}
+
 public class LotamExtractionSummaryDto
 {
     public int ClauseCount { get; set; }
@@ -386,6 +395,8 @@ public class LotamExtractionSummaryDto
     public int TableRowCount { get; set; }
     public bool OcrHookTriggered { get; set; }
     public bool UsedFallback { get; set; }
+    public decimal ExtractionQualityScore { get; set; }
+    public string ExtractionQualityBand { get; set; } = "Low";
 }
 
 public class LotamComparisonResultDto
@@ -399,6 +410,10 @@ public class LotamComparisonResultDto
     public decimal ConfidenceScore { get; set; }
     public List<string> KeyFactors { get; set; } = new();
     public List<string> IneligibilityReasons { get; set; } = new();
+    public int EvaluatedCompanyCount { get; set; }
+    public int EligibleCompanyCount { get; set; }
+    public List<LotamCompanyEligibilityDto> CompanyEvaluations { get; set; } = new();
+    public List<LotamCompanyEligibilityDto> EligibleCompanies { get; set; } = new();
     public List<LotamWinnerDto> TopWinningCompanies { get; set; } = new();
     public LotamExtractionSummaryDto TenderDocumentExtraction { get; set; } = new();
     public LotamExtractionSummaryDto LotamDocumentExtraction { get; set; } = new();
@@ -482,10 +497,30 @@ public class TenderAnalysisDto : BaseDto
 {
     public Guid TenderId { get; set; }
     public string? ScopeSummary { get; set; }
+    /// <summary>
+    /// Long‑form summary text produced by AI.
+    /// </summary>
+    public string? DetailedSummary { get; set; }
+    public DateTime? SummaryGeneratedAt { get; set; }
     public decimal? EstimatedValue { get; set; }
     public decimal FitScore { get; set; }
     public string? FitAssessment { get; set; }
+    public string DeadlineExtractionStatus { get; set; } = "NotFound";
+    public DateTime? ExtractedTenderDeadline { get; set; }
+    public decimal? ExtractedDeadlineConfidence { get; set; }
+    public decimal? ExtractionQualityScore { get; set; }
+    public string? ExtractionQualityBand { get; set; }
+    public List<TenderCategorySummaryDto> CategorySummaries { get; set; } = new();
     public DateTime? CompletedAt { get; set; }
+}
+
+public class TenderCategorySummaryDto
+{
+    public string CategoryKey { get; set; } = string.Empty;
+    public string CategoryTitle { get; set; } = string.Empty;
+    public string Summary { get; set; } = string.Empty;
+    public decimal? Confidence { get; set; }
+    public bool IsMandatoryCategory { get; set; }
 }
 
 public class FullAnalysisRunResponse
@@ -573,6 +608,23 @@ public class LogoutRequest
 {
     public string? RefreshToken { get; set; }
     public bool RevokeAllSessions { get; set; } = false;
+}
+
+/// <summary>
+/// DTO for forgot password reset request.
+/// </summary>
+public class ForgotPasswordRequest
+{
+    [Required]
+    [EmailAddress]
+    public required string Email { get; set; }
+
+    [Required]
+    public required string TenantId { get; set; }
+
+    [Required]
+    [MinLength(8)]
+    public required string NewPassword { get; set; }
 }
 
 /// <summary>

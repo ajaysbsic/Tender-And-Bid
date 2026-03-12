@@ -9,6 +9,7 @@ using TABMS.API.Modules.DocumentIntelligence.Services;
 using TABMS.API.Shared.DTOs;
 using TABMS.API.Shared.Exceptions;
 using TABMS.API.Shared.Models;
+using TABMS.API.Modules.TenderAnalysis.Services;
 using AppValidationException = TABMS.API.Shared.Exceptions.ValidationException;
 
 [ApiController]
@@ -24,6 +25,7 @@ public class DocumentsController : ControllerBase
     private readonly IMapper _mapper;
     private readonly IWebHostEnvironment _environment;
     private readonly ILogger<DocumentsController> _logger;
+    private readonly ITenderSummaryService _summaryService;
 
     public DocumentsController(
         IRepository<Document> documentRepository,
@@ -32,6 +34,7 @@ public class DocumentsController : ControllerBase
         IDocumentParsingService documentParsingService,
         IMapper mapper,
         IWebHostEnvironment environment,
+        ITenderSummaryService summaryService,
         ILogger<DocumentsController> logger)
     {
         _documentRepository = documentRepository;
@@ -40,11 +43,13 @@ public class DocumentsController : ControllerBase
         _documentParsingService = documentParsingService;
         _mapper = mapper;
         _environment = environment;
+        _summaryService = summaryService;
         _logger = logger;
     }
 
     [HttpPost("upload")]
-    [RequestSizeLimit(50 * 1024 * 1024)]
+    [RequestSizeLimit(1024L * 1024L * 1024L)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 1024L * 1024L * 1024L)]
     [ProducesResponseType(typeof(DocumentDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -118,9 +123,19 @@ public class DocumentsController : ControllerBase
 
     [HttpGet("tender/{tenderId}")]
     [ProducesResponseType(typeof(List<DocumentDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ListByTender(Guid tenderId, CancellationToken cancellationToken)
     {
-        var documents = await _documentRepository.FindAsync(d => d.TenderId == tenderId, cancellationToken);
+        var tenantId = User.FindFirst("TenantId")?.Value ?? throw new InvalidOperationException("TenantId claim not found");
+        
+        // verify tender belongs to user's tenant
+        var tender = await _tenderRepository.GetByIdAsync(tenderId, cancellationToken);
+        if (tender == null || tender.TenantId != tenantId)
+        {
+            throw new TABMS.API.Shared.Exceptions.EntityNotFoundException("Tender", tenderId.ToString());
+        }
+
+        var documents = await _documentRepository.FindAsync(d => d.TenderId == tenderId && d.TenantId == tenantId, cancellationToken);
         return Ok(_mapper.Map<List<DocumentDto>>(documents));
     }
 
@@ -158,4 +173,18 @@ public class DocumentsController : ControllerBase
             throw;
         }
     }
-}
+
+    [HttpPost("{id}/summarize")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Summarize(Guid id, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(id, cancellationToken);
+        if (document == null)
+        {
+            throw new EntityNotFoundException("Document", id.ToString());
+        }
+
+        var analysis = await _summaryService.GenerateSummaryAsync(id, cancellationToken);
+        return Ok(new { analysis.DetailedSummary, analysis.SummaryGeneratedAt });
+    }}

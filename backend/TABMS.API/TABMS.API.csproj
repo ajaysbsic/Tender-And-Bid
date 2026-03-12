@@ -10,7 +10,9 @@
 
   <!-- NuGet Dependencies for Core Functionality -->
   <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.1.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="8.0.0" />
+    <PackageReference Include="PdfSharpCore" Version="1.3.67" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0" />
     
     <!-- Database & ORM -->
@@ -20,7 +22,6 @@
     
     <!-- Authentication & Authorization -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.0" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.0.3" />
     
     <!-- Async Processing -->
     <PackageReference Include="Hangfire.Core" Version="1.7.34" />
@@ -63,8 +64,9 @@
     <PackageReference Include="TinyCsvParser" Version="2.7.0" />
     
     <!-- Azure Key Vault -->
-    <PackageReference Include="Azure.Identity" Version="1.10.0" />
+    <PackageReference Include="Azure.Identity" Version="1.17.0" />
     <PackageReference Include="Azure.Extensions.AspNetCore.Configuration.Secrets" Version="1.2.2" />
+    <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
   </ItemGroup>
 
   <!-- Testing Dependencies (included but not used in main project) -->

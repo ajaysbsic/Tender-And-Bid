@@ -15,10 +15,11 @@ public class AIOrchestrationService : IAIOrchestrator
     private readonly OpenAIClient _openAiClient;
     private readonly IRepository<PromptVersion> _promptVersionRepository;
     private readonly IRepository<AIDecisionLog> _decisionLogRepository;
-    private readonly IFeatureManagerSnapshot _featureManager;
+    private readonly IFeatureManager _featureManager;
     private readonly ILogger<AIOrchestrationService> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly AISecurityService _securityService;
+    private readonly IConfiguration _configuration;
 
     public AIOrchestrationService(
         OpenAIClient openAiClient,
@@ -27,15 +28,17 @@ public class AIOrchestrationService : IAIOrchestrator
         IFeatureManager featureManager,
         ILogger<AIOrchestrationService> logger,
         IHttpContextAccessor httpContextAccessor,
-        AISecurityService securityService)
+        AISecurityService securityService,
+        IConfiguration configuration)
     {
         _openAiClient = openAiClient ?? throw new ArgumentNullException(nameof(openAiClient));
         _promptVersionRepository = promptVersionRepository ?? throw new ArgumentNullException(nameof(promptVersionRepository));
         _decisionLogRepository = decisionLogRepository ?? throw new ArgumentNullException(nameof(decisionLogRepository));
-        _featureManager = featureManager as IFeatureManagerSnapshot ?? throw new ArgumentNullException(nameof(featureManager));
+        _featureManager = featureManager ?? throw new ArgumentNullException(nameof(featureManager));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _securityService = securityService ?? throw new ArgumentNullException(nameof(securityService));
+        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
     }
 
     /// <summary>
@@ -89,14 +92,18 @@ public class AIOrchestrationService : IAIOrchestrator
             var prompt = await GetActivePromptAsync(request.UseCase, currentTenantId, cancellationToken)
                 ?? request.Prompt; // Fallback to provided prompt
 
-            // 5-6. EXECUTE AI REQUEST
-            // Compatibility mode placeholder until OpenAI SDK version is finalized.
-            _logger.LogInformation("Executing AI request in compatibility mode. Model: {Model}, MaxTokens: {MaxTokens}",
-                request.Model, request.MaxTokens);
+            // 5-6. EXECUTE AI REQUEST via Azure OpenAI
+            var deploymentName = _configuration["OpenAI:DeploymentName"] ?? "gpt-4o-mini";
+            _logger.LogInformation("Executing AI request via Azure OpenAI. Deployment: {Deployment}, MaxTokens: {MaxTokens}",
+                deploymentName, request.MaxTokens);
 
-            await Task.CompletedTask;
-            var content = $"[AI:{request.UseCase}] {prompt}";
-            var tokensUsed = Math.Max(1, content.Length / 4);
+            var (content, tokensUsed) = await CallAzureOpenAIAsync(
+                deploymentName,
+                prompt,
+                request.MaxTokens ?? 3000,
+                request.Temperature,
+                request.UseCase,
+                cancellationToken);
 
             // 7. SECURITY: DETECT & MASK PII
             var piiDetected = _securityService.DetectPII(content);
@@ -208,6 +215,84 @@ public class AIOrchestrationService : IAIOrchestrator
             && !string.IsNullOrWhiteSpace(request.Prompt)
             && request.Temperature >= 0 && request.Temperature <= 2
             && (request.MaxTokens == null || request.MaxTokens > 0);
+    }
+
+    /// <summary>
+    /// Call Azure OpenAI API to generate content.
+    /// </summary>
+    private async Task<(string Content, int TokensUsed)> CallAzureOpenAIAsync(
+        string deploymentName,
+        string prompt,
+        int maxTokens,
+        double temperature,
+        string useCase,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Truncate prompt if too long for context window (approx 120k chars for gpt-4o-mini)
+            var truncatedPrompt = prompt.Length > 100000 ? prompt[..100000] : prompt;
+
+            var systemMessage = useCase switch
+            {
+                "TenderDocumentSummary" => "You are an expert tender analyst. Produce a comprehensive 2-3 page summary of the tender document. Include: Purpose/Scope, Key Dates & Deadlines, Eligibility & Qualification Criteria, Technical/Commercial Requirements, Compliance/Legal Clauses, and Risks & Red Flags. Use clear professional language with structured sections.",
+                "RiskAssessment" => "You are a risk assessment specialist. Analyze the tender for potential risks including compliance issues, financial risks, timeline risks, and resource constraints. Provide severity ratings and mitigation suggestions.",
+                "ComplianceCheck" => "You are a compliance expert. Review the tender document for compliance requirements and identify any gaps or deviations from standard procurement practices.",
+                _ => "You are an AI assistant helping with tender analysis."
+            };
+
+            var chatOptions = new ChatCompletionsOptions(deploymentName, new ChatRequestMessage[]
+            {
+                new ChatRequestSystemMessage(systemMessage),
+                new ChatRequestUserMessage(truncatedPrompt)
+            })
+            {
+                MaxTokens = maxTokens,
+                Temperature = (float)temperature
+            };
+
+            _logger.LogDebug("Calling Azure OpenAI. Deployment: {Deployment}, PromptLength: {Length}, MaxTokens: {MaxTokens}",
+                deploymentName, truncatedPrompt.Length, maxTokens);
+
+            var response = await _openAiClient.GetChatCompletionsAsync(chatOptions, cancellationToken);
+
+            var completion = response.Value;
+            var content = completion.Choices.FirstOrDefault()?.Message?.Content ?? string.Empty;
+            var tokensUsed = completion.Usage?.TotalTokens ?? (content.Length / 4);
+
+            _logger.LogInformation("Azure OpenAI response received. TokensUsed: {Tokens}, ContentLength: {Length}",
+                tokensUsed, content.Length);
+
+            return (content, tokensUsed);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Azure OpenAI call failed for UseCase: {UseCase}. Falling back to compatibility mode.", useCase);
+            
+            // Fallback to compatibility mode on error
+            var fallbackContent = BuildCompatibilityResponse(useCase, prompt);
+            return (fallbackContent, fallbackContent.Length / 4);
+        }
+    }
+
+    private static string BuildCompatibilityResponse(string useCase, string prompt)
+    {
+        if (!string.Equals(useCase, "TenderDocumentSummary", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"[AI:{useCase}] {prompt}";
+        }
+
+        var compact = prompt
+            .Replace("\r", " ")
+            .Replace("\n", " ")
+            .Trim();
+
+        if (compact.Length > 12000)
+        {
+            compact = compact[..12000];
+        }
+
+        return compact;
     }
 
     private async Task<string?> GetActivePromptAsync(

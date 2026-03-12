@@ -20,7 +20,7 @@ public static class DomainEventExtensions
         // Auto-discover and register all IDomainEventHandler<T> implementations
         var handlerInterfaceType = typeof(IDomainEventHandler<>);
         var handlers = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(s => s.GetTypes())
+            .SelectMany(GetLoadableTypes)
             .Where(p => 
                 !p.IsAbstract && 
                 !p.IsInterface && 
@@ -49,6 +49,22 @@ public static class DomainEventExtensions
 
         return services;
     }
+
+    private static IEnumerable<Type> GetLoadableTypes(System.Reflection.Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (System.Reflection.ReflectionTypeLoadException ex)
+        {
+            return ex.Types.Where(t => t != null).Cast<Type>();
+        }
+        catch
+        {
+            return [];
+        }
+    }
 }
 
 /// <summary>
@@ -76,7 +92,7 @@ public class DomainEventHandlerInitializer : IHostedService
 
         var handlerInterfaceType = typeof(IDomainEventHandler<>);
         var handlerTypes = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(a => a.GetTypes())
+            .SelectMany(GetLoadableTypes)
             .Where(t => !t.IsAbstract && !t.IsInterface)
             .SelectMany(t => t.GetInterfaces()
                 .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == handlerInterfaceType)
@@ -109,5 +125,21 @@ public class DomainEventHandlerInitializer : IHostedService
     private void RegisterHandler<TEvent>(IDomainEventHandler<TEvent> handler, CancellationToken cancellationToken) where TEvent : IDomainEvent
     {
         _eventPublisher.Subscribe<TEvent>(domainEvent => handler.HandleAsync(domainEvent, cancellationToken));
+    }
+
+    private static IEnumerable<Type> GetLoadableTypes(System.Reflection.Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (System.Reflection.ReflectionTypeLoadException ex)
+        {
+            return ex.Types.Where(t => t != null).Cast<Type>();
+        }
+        catch
+        {
+            return [];
+        }
     }
 }

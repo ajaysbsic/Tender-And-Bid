@@ -4,6 +4,7 @@ using Hangfire;
 using Hangfire.SqlServer;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FeatureManagement;
@@ -41,6 +42,16 @@ using TABMS.API.Shared.Models;
 // Entry point for .NET 8 API
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 1024L * 1024L * 1024L; // 1 GB
+});
+
+builder.Services.Configure<FormOptions>(options =>
+{
+    options.MultipartBodyLengthLimit = 1024L * 1024L * 1024L; // 1 GB
+});
 
 #region Logging Setup (Serilog)
 Log.Logger = new LoggerConfiguration()
@@ -214,8 +225,8 @@ builder.Services.AddScoped<IRuleEngineService, RuleEngineService>();
 builder.Services.AddScoped<IFeatureToggleService, FeatureToggleService>();
 builder.Services.AddScoped<IObservabilityService, ObservabilityService>();
 builder.Services.AddScoped<IDocumentParsingService, DocumentParsingService>();
-builder.Services.AddScoped<ITenderAnalysisService, TenderAnalysisService>();
-builder.Services.AddScoped<IAnalysisWorkflowService, AnalysisWorkflowService>();
+builder.Services.AddScoped<ITenderAnalysisService, TenderAnalysisService>();    builder.Services.AddScoped<ITenderSummaryService, TenderSummaryService>();builder.Services.AddScoped<IAnalysisWorkflowService, AnalysisWorkflowService>();
+builder.Services.AddScoped<ITenderSummaryPdfService, TenderSummaryPdfService>();
 builder.Services.AddScoped<IComplianceAssessmentService, ComplianceAssessmentService>();
 builder.Services.AddScoped<IRiskAssessmentService, RiskAssessmentService>();
 builder.Services.AddScoped<ICostEstimationService, CostEstimationService>();

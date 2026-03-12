@@ -1,11 +1,14 @@
 namespace TABMS.API.Modules.DocumentIntelligence.Services;
 
+using DocumentFormat.OpenXml.Packaging;
+using Microsoft.EntityFrameworkCore;
 using System.Text;
 using System.Text.RegularExpressions;
 using TABMS.API.DomainEvents;
 using TABMS.API.Infrastructure.Persistence;
 using TABMS.API.Infrastructure.Persistence.Repositories;
 using TABMS.API.Shared.Models;
+using UglyToad.PdfPig;
 
 /// <summary>
 /// Document Intelligence Service - Module for document parsing, OCR, and clause extraction.
@@ -63,8 +66,15 @@ internal sealed class MultimodalExtractionResult
 /// </summary>
 public class DocumentParsingService : IDocumentParsingService
 {
+    private const int EstimatedCharsPerPage = 3000;
+    private const int ClauseChunkSizeChars = 20_000;
+    private const int ClauseChunkOverlapChars = 500;
+    private const int MaxChunkCount = 250;
+    private const int MaxPersistedExtractedTextChars = 2_000_000;
+
     private readonly IRepository<Document> _documentRepository;
     private readonly IRepository<Clause> _clauseRepository;
+    private readonly TabmsDbContext _dbContext;
     private readonly IDomainEventPublisher _eventPublisher;
     private readonly ILogger<DocumentParsingService> _logger;
     private readonly IWebHostEnvironment _environment;
@@ -72,12 +82,14 @@ public class DocumentParsingService : IDocumentParsingService
     public DocumentParsingService(
         IRepository<Document> documentRepository,
         IRepository<Clause> clauseRepository,
+        TabmsDbContext dbContext,
         IDomainEventPublisher eventPublisher,
         ILogger<DocumentParsingService> logger,
         IWebHostEnvironment environment)
     {
         _documentRepository = documentRepository;
         _clauseRepository = clauseRepository;
+        _dbContext = dbContext;
         _eventPublisher = eventPublisher;
         _logger = logger;
         _environment = environment;
@@ -114,6 +126,15 @@ public class DocumentParsingService : IDocumentParsingService
 
             var extractedText = parsedResult.ExtractedText;
             var clauses = parsedResult.Clauses;
+            var estimatedPageCount = EstimatePageCount(extractedText);
+            var textChunkCount = BuildTextChunks(extractedText, estimatedPageCount)
+                .Count();
+            var extractionQualityScore = parsedResult.ExtractionQualityScore;
+            var extractionQualityBand = parsedResult.ExtractionQualityBand;
+            var wasTruncatedForStorage = extractedText.Length > MaxPersistedExtractedTextChars;
+            var persistedText = wasTruncatedForStorage
+                ? extractedText[..MaxPersistedExtractedTextChars]
+                : extractedText;
 
             _logger.LogInformation("Extracted {ClauseCount} clauses from document {DocumentId}", clauses.Count, documentId);
 
@@ -138,11 +159,25 @@ public class DocumentParsingService : IDocumentParsingService
 
             // 6. Update document status
             document.Status = "Parsed";
-            document.ExtractedText = extractedText;
-            document.PageCount = 10; // TODO: Calculate actual page count based on file type
+            document.ExtractedText = persistedText;
+            document.PageCount = estimatedPageCount;
             document.UpdatedAt = DateTime.UtcNow;
             await _documentRepository.UpdateAsync(document);
             await _documentRepository.SaveAsync();
+
+            await PersistParseArtifactsAsync(document, new Dictionary<string, string>
+            {
+                ["ParseArtifactVersion"] = "v1.chunked",
+                ["ExtractedTextLength"] = extractedText.Length.ToString(),
+                ["PersistedTextLength"] = persistedText.Length.ToString(),
+                ["WasTruncatedForStorage"] = wasTruncatedForStorage.ToString(),
+                ["EstimatedPageCount"] = estimatedPageCount.ToString(),
+                ["ParseChunkCount"] = textChunkCount.ToString(),
+                ["ParseChunkSizeChars"] = ClauseChunkSizeChars.ToString(),
+                ["ParseChunkOverlapChars"] = ClauseChunkOverlapChars.ToString()
+                ,["ExtractionQualityScore"] = extractionQualityScore.ToString("0.00")
+                ,["ExtractionQualityBand"] = extractionQualityBand
+            }, cancellationToken);
 
             // 7. Publish domain event for downstream processing
             var @event = new DocumentParsedEvent
@@ -160,6 +195,11 @@ public class DocumentParsingService : IDocumentParsingService
                     ["TableRowCount"] = parsedResult.TableRowCount,
                     ["OcrHookTriggered"] = parsedResult.OcrHookTriggered,
                     ["UsedFallback"] = parsedResult.UsedFallback,
+                    ["ParseChunkCount"] = textChunkCount,
+                    ["EstimatedPageCount"] = estimatedPageCount,
+                    ["WasTruncatedForStorage"] = wasTruncatedForStorage,
+                    ["ExtractionQualityScore"] = extractionQualityScore,
+                    ["ExtractionQualityBand"] = extractionQualityBand,
                     ["ExtractionTimestampUtc"] = DateTime.UtcNow
                 }
             };
@@ -180,16 +220,21 @@ public class DocumentParsingService : IDocumentParsingService
     {
         var extraction = await ExtractBestEffortMultimodalAsync(fileName, fileBytes, cancellationToken);
         var extractedText = extraction.ExtractedText;
+        var estimatedPageCount = EstimatePageCount(extractedText);
+        var extractionQualityScore = ComputeExtractionQualityScore(extraction, extractedText, estimatedPageCount);
+        var extractionQualityBand = ToQualityBand(extractionQualityScore);
 
         _logger.LogInformation(
-            "Multimodal extraction complete for file {FileName}. CharCount={CharCount}, TableRows={TableRows}, SourceTypes={SourceTypes}, UsedFallback={UsedFallback}",
+            "Multimodal extraction complete for file {FileName}. CharCount={CharCount}, EstimatedPages={EstimatedPages}, TableRows={TableRows}, SourceTypes={SourceTypes}, UsedFallback={UsedFallback}",
             fileName,
             extractedText.Length,
+            estimatedPageCount,
             extraction.TableRows.Count,
             string.Join(',', extraction.SourceTypes),
             extraction.UsedFallback);
 
-        var clauses = await ExtractClausesAsync(extractedText, cancellationToken);
+        var chunks = BuildTextChunks(extractedText, estimatedPageCount).ToList();
+        var clauses = await ExtractClausesFromChunksAsync(chunks, cancellationToken);
         var tableClauses = await ExtractClausesFromTableRowsAsync(extraction.TableRows, cancellationToken);
         clauses.AddRange(tableClauses);
 
@@ -209,7 +254,11 @@ public class DocumentParsingService : IDocumentParsingService
             TableRowCount = extraction.TableRows.Count,
             TableRows = extraction.TableRows,
             OcrHookTriggered = extraction.OcrHookTriggered,
-            UsedFallback = extraction.UsedFallback
+            UsedFallback = extraction.UsedFallback,
+            EstimatedPageCount = estimatedPageCount,
+            ParseChunkCount = chunks.Count,
+            ExtractionQualityScore = extractionQualityScore,
+            ExtractionQualityBand = extractionQualityBand
         };
     }
 
@@ -311,7 +360,7 @@ public class DocumentParsingService : IDocumentParsingService
         }
         else
         {
-            extractedText = ExtractTextFromOfficeDocument(fileBytes);
+            extractedText = ExtractTextFromOfficeDocument(fileBytes, extension);
             sourceTypes.Add("text");
         }
 
@@ -381,6 +430,36 @@ public class DocumentParsingService : IDocumentParsingService
         foreach (var clause in clauses)
         {
             clause.SourceType = "table";
+        }
+
+        return clauses;
+    }
+
+    private async Task<List<ClauseExtractionResult>> ExtractClausesFromChunksAsync(List<TextChunk> chunks, CancellationToken cancellationToken)
+    {
+        var clauses = new List<ClauseExtractionResult>();
+
+        if (chunks.Count == 0)
+        {
+            return clauses;
+        }
+
+        foreach (var chunk in chunks)
+        {
+            var chunkClauses = await ExtractClausesAsync(chunk.Text, cancellationToken);
+            foreach (var clause in chunkClauses)
+            {
+                if (clause.PageNumber <= 0)
+                {
+                    clause.PageNumber = chunk.StartPage;
+                }
+
+                clause.Notes = string.IsNullOrWhiteSpace(clause.Notes)
+                    ? $"ChunkStartPage={chunk.StartPage}"
+                    : clause.Notes;
+            }
+
+            clauses.AddRange(chunkClauses);
         }
 
         return clauses;
@@ -487,24 +566,251 @@ public class DocumentParsingService : IDocumentParsingService
         return await File.ReadAllBytesAsync(resolvedPath);
     }
 
+    private static int EstimatePageCount(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return 1;
+        }
+
+        return Math.Max(1, (int)Math.Ceiling(text.Length / (double)EstimatedCharsPerPage));
+    }
+
+    private static decimal ComputeExtractionQualityScore(MultimodalExtractionResult extraction, string extractedText, int estimatedPageCount)
+    {
+        if (string.IsNullOrWhiteSpace(extractedText) || extraction.UsedFallback)
+        {
+            return 0.20m;
+        }
+
+        var textLengthScore = Math.Min(0.40m, extractedText.Length / 500_000m * 0.40m);
+        var sourceScore = 0.25m;
+        if (extraction.SourceTypes.Contains("ocr", StringComparer.OrdinalIgnoreCase))
+        {
+            sourceScore += 0.10m;
+        }
+        if (extraction.SourceTypes.Contains("table", StringComparer.OrdinalIgnoreCase))
+        {
+            sourceScore += 0.10m;
+        }
+
+        var pageCoverageScore = Math.Min(0.15m, estimatedPageCount / 5000m * 0.15m);
+
+        var score = sourceScore + textLengthScore + pageCoverageScore;
+        return decimal.Round(Math.Clamp(score, 0m, 1m), 4);
+    }
+
+    private static string ToQualityBand(decimal score)
+    {
+        if (score >= 0.75m)
+        {
+            return "High";
+        }
+
+        if (score >= 0.45m)
+        {
+            return "Medium";
+        }
+
+        return "Low";
+    }
+
+    private static IEnumerable<TextChunk> BuildTextChunks(string text, int estimatedPageCount)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            yield break;
+        }
+
+        var start = 0;
+        var chunkIndex = 0;
+        while (start < text.Length && chunkIndex < MaxChunkCount)
+        {
+            var length = Math.Min(ClauseChunkSizeChars, text.Length - start);
+            var chunkText = text.Substring(start, length);
+            var startPage = Math.Min(
+                Math.Max(1, (start / EstimatedCharsPerPage) + 1),
+                Math.Max(1, estimatedPageCount));
+
+            yield return new TextChunk(chunkText, startPage);
+
+            if (start + length >= text.Length)
+            {
+                break;
+            }
+
+            start += Math.Max(1, ClauseChunkSizeChars - ClauseChunkOverlapChars);
+            chunkIndex++;
+        }
+    }
+
+    private async Task PersistParseArtifactsAsync(Document document, Dictionary<string, string> artifacts, CancellationToken cancellationToken)
+    {
+        var existingMetadata = await _dbContext.DocumentMetadata
+            .Where(m => m.DocumentId == document.Id && !m.IsDeleted)
+            .ToListAsync(cancellationToken);
+
+        foreach (var (key, value) in artifacts)
+        {
+            var existing = existingMetadata.FirstOrDefault(x => x.Key == key);
+            if (existing != null)
+            {
+                existing.Value = value;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.UpdatedBy = "system";
+                continue;
+            }
+
+            _dbContext.DocumentMetadata.Add(new DocumentMetadata
+            {
+                Id = Guid.NewGuid(),
+                TenantId = document.TenantId,
+                DocumentId = document.Id,
+                Key = key,
+                Value = value,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "system"
+            });
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
     /// <summary>
     /// Extract text from PDF file.
     /// </summary>
     private string ExtractTextFromPdf(byte[] fileBytes)
     {
-        return Encoding.UTF8.GetString(fileBytes);
+        try
+        {
+            using var stream = new MemoryStream(fileBytes);
+            using var document = PdfDocument.Open(stream);
+
+            var builder = new StringBuilder();
+            foreach (var page in document.GetPages())
+            {
+                var pageText = page.Text;
+                if (!string.IsNullOrWhiteSpace(pageText))
+                {
+                    builder.AppendLine(pageText);
+                }
+
+                if (builder.Length > MaxPersistedExtractedTextChars * 2)
+                {
+                    break;
+                }
+            }
+
+            return builder.ToString();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "PDF text extraction failed. Falling back to byte decode.");
+            return Encoding.UTF8.GetString(fileBytes);
+        }
     }
 
     /// <summary>
     /// Extract text from Office documents (DOCX, XLSX).
     /// </summary>
-    private string ExtractTextFromOfficeDocument(byte[] fileBytes)
+    private string ExtractTextFromOfficeDocument(byte[] fileBytes, string extension)
     {
-        return Encoding.UTF8.GetString(fileBytes);
+        try
+        {
+            using var stream = new MemoryStream(fileBytes);
+
+            return extension switch
+            {
+                ".docx" or ".doc" => ExtractTextFromDocx(stream),
+                ".xlsx" or ".xls" => ExtractTextFromSpreadsheet(stream),
+                _ => Encoding.UTF8.GetString(fileBytes)
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Office text extraction failed for extension {Extension}. Falling back to byte decode.", extension);
+            return Encoding.UTF8.GetString(fileBytes);
+        }
+    }
+
+    private static string ExtractTextFromDocx(Stream stream)
+    {
+        stream.Position = 0;
+        using var doc = WordprocessingDocument.Open(stream, false);
+        var body = doc.MainDocumentPart?.Document?.Body;
+        if (body == null)
+        {
+            return string.Empty;
+        }
+
+        var lines = body
+            .Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>()
+            .Select(t => t.Text)
+            .Where(t => !string.IsNullOrWhiteSpace(t));
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string ExtractTextFromSpreadsheet(Stream stream)
+    {
+        stream.Position = 0;
+        using var document = SpreadsheetDocument.Open(stream, false);
+        var workbookPart = document.WorkbookPart;
+        if (workbookPart?.Workbook?.Sheets == null)
+        {
+            return string.Empty;
+        }
+
+        var sharedStrings = workbookPart.SharedStringTablePart?.SharedStringTable;
+        var builder = new StringBuilder();
+
+        foreach (var sheet in workbookPart.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>())
+        {
+            if (sheet.Id?.Value == null)
+            {
+                continue;
+            }
+
+            var worksheetPart = workbookPart.GetPartById(sheet.Id.Value) as WorksheetPart;
+            if (worksheetPart?.Worksheet == null)
+            {
+                continue;
+            }
+
+            foreach (var row in worksheetPart.Worksheet.Descendants<DocumentFormat.OpenXml.Spreadsheet.Row>())
+            {
+                var rowValues = row.Elements<DocumentFormat.OpenXml.Spreadsheet.Cell>()
+                    .Select(cell => ResolveCellValue(cell, sharedStrings))
+                    .Where(v => !string.IsNullOrWhiteSpace(v))
+                    .ToList();
+
+                if (rowValues.Count > 0)
+                {
+                    builder.AppendLine(string.Join(" | ", rowValues));
+                }
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static string ResolveCellValue(DocumentFormat.OpenXml.Spreadsheet.Cell cell, DocumentFormat.OpenXml.Spreadsheet.SharedStringTable? sharedStrings)
+    {
+        var value = cell.CellValue?.Text ?? string.Empty;
+        if (cell.DataType?.Value == DocumentFormat.OpenXml.Spreadsheet.CellValues.SharedString
+            && int.TryParse(value, out var sharedIndex)
+            && sharedStrings != null)
+        {
+            return sharedStrings.ElementAtOrDefault(sharedIndex)?.InnerText ?? string.Empty;
+        }
+
+        return value;
     }
 
     #endregion
 }
+
+internal sealed record TextChunk(string Text, int StartPage);
 
 /// <summary>
 /// Result of document parsing operation.
@@ -520,6 +826,10 @@ public class ParsedDocumentResult
     public List<TableRowExtractionResult> TableRows { get; set; } = new();
     public bool OcrHookTriggered { get; set; }
     public bool UsedFallback { get; set; }
+    public int EstimatedPageCount { get; set; }
+    public int ParseChunkCount { get; set; }
+    public decimal ExtractionQualityScore { get; set; }
+    public string ExtractionQualityBand { get; set; } = "Low";
 }
 
 /// <summary>

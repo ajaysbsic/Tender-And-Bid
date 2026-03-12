@@ -1393,6 +1393,9 @@ namespace TABMS.API.src.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("DetailedSummary")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<decimal?>("EstimatedValue")
                         .HasColumnType("decimal(18,2)");
 
@@ -1410,6 +1413,9 @@ namespace TABMS.API.src.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ScopeSummary")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("SummaryGeneratedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("TenantId")
                         .IsRequired()

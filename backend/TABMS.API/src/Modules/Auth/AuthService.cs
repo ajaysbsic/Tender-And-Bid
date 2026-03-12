@@ -17,6 +17,7 @@ public interface IAuthenticationService
     Task<AuthenticationResponse> RefreshTokenAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default);
     Task LogoutAsync(LogoutRequest request, string userId, string tenantId, CancellationToken cancellationToken = default);
     Task<UserDto> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default);
+    Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default);
 }
 
 public class AuthenticationService : IAuthenticationService
@@ -235,6 +236,47 @@ public class AuthenticationService : IAuthenticationService
             UpdatedAt = user.UpdatedAt,
             Roles = new List<string> { role.Name }
         };
+    }
+
+    public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await _dbContext.Users
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(u => u.Email == request.Email && !u.IsDeleted, cancellationToken);
+
+        if (user == null || !user.IsActive)
+        {
+            throw new UnauthorizedException("Invalid credentials");
+        }
+
+        var isInTenant = await _dbContext.UserRoles
+            .IgnoreQueryFilters()
+            .AnyAsync(ur => ur.UserId == user.Id && ur.TenantId == request.TenantId && !ur.IsDeleted, cancellationToken);
+
+        if (!isInTenant)
+        {
+            throw new UnauthorizedException("Invalid credentials");
+        }
+
+        user.PasswordHash = _passwordHasher.HashPassword(user, request.NewPassword);
+        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedBy = "forgot-password";
+
+        var activeTokens = await _dbContext.RefreshTokens
+            .IgnoreQueryFilters()
+            .Where(rt => rt.UserId == user.Id && rt.TenantId == request.TenantId && !rt.IsRevoked && !rt.IsDeleted)
+            .ToListAsync(cancellationToken);
+
+        foreach (var token in activeTokens)
+        {
+            token.IsRevoked = true;
+            token.RevokedAt = DateTime.UtcNow;
+            token.UpdatedAt = DateTime.UtcNow;
+            token.UpdatedBy = "forgot-password";
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Password reset completed for {Email} in tenant {TenantId}", request.Email, request.TenantId);
     }
 
     private string GenerateJwtToken(User user, string tenantId, List<string> roles)

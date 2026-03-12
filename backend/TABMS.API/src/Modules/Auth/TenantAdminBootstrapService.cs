@@ -100,59 +100,6 @@ public class TenantAdminBootstrapService : ITenantAdminBootstrapService
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
-        await EnsureSaudiWinnerSeedDataAsync(tenantId, cancellationToken);
         _logger.LogInformation("Bootstrap seed ensured for tenant {TenantId} and admin {AdminEmail}", tenantId, adminEmail);
-    }
-
-    private async Task EnsureSaudiWinnerSeedDataAsync(string tenantId, CancellationToken cancellationToken)
-    {
-        var enabled = !bool.TryParse(_configuration["Bootstrap:SeedSaudiWinners"], out var parsed) || parsed;
-        if (!enabled)
-        {
-            return;
-        }
-
-        var hasSaudiWinners = await _dbContext.Tenders
-            .IgnoreQueryFilters()
-            .AnyAsync(t => t.TenantId == tenantId
-                           && !t.IsDeleted
-                           && (t.CountryCode ?? string.Empty).ToUpper() == "SA"
-                           && (t.Status == "Won" || t.Status == "Awarded"), cancellationToken);
-
-        if (hasSaudiWinners)
-        {
-            return;
-        }
-
-        var seeds = new[]
-        {
-            new { Project = "Riyadh Grid Upgrade Phase 1", Industry = "Energy", Company = "Najd Power Systems", DaysAgo = 120 },
-            new { Project = "Jeddah Water Automation", Industry = "Water", Company = "RedSea InfraTech", DaysAgo = 95 },
-            new { Project = "Dammam Smart Terminal Revamp", Industry = "Logistics", Company = "Gulf Axis Engineering", DaysAgo = 85 },
-            new { Project = "Madinah Hospital Automation", Industry = "Healthcare", Company = "Najd Power Systems", DaysAgo = 70 },
-            new { Project = "NEOM Fiber Backbone Lot 2", Industry = "Telecom", Company = "Desert Link Networks", DaysAgo = 55 },
-            new { Project = "Riyadh ITS Corridor Package B", Industry = "Transport", Company = "RedSea InfraTech", DaysAgo = 42 }
-        };
-
-        foreach (var item in seeds)
-        {
-            await _dbContext.Tenders.AddAsync(new Tender
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                ProjectName = item.Project,
-                Description = $"Seeded Saudi awarded project for LOTAM baseline ({item.Company}).",
-                EstimatedBudget = 10_000_000m,
-                TenderDeadline = DateTime.UtcNow.AddDays(item.DaysAgo * -1),
-                Status = "Won",
-                Industry = item.Industry,
-                CountryCode = "SA",
-                CreatedAt = DateTime.UtcNow.AddDays((item.DaysAgo + 10) * -1),
-                CreatedBy = item.Company
-            }, cancellationToken);
-        }
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation("Seeded {Count} Saudi winner tenders for LOTAM baseline. TenantId={TenantId}", seeds.Length, tenantId);
     }
 }

@@ -13,10 +13,14 @@ using TABMS.API.Shared.Exceptions;
 public class TenderAnalysisController : ControllerBase
 {
     private readonly IAnalysisWorkflowService _analysisWorkflowService;
+    private readonly ITenderSummaryPdfService _tenderSummaryPdfService;
 
-    public TenderAnalysisController(IAnalysisWorkflowService analysisWorkflowService)
+    public TenderAnalysisController(
+        IAnalysisWorkflowService analysisWorkflowService,
+        ITenderSummaryPdfService tenderSummaryPdfService)
     {
         _analysisWorkflowService = analysisWorkflowService;
+        _tenderSummaryPdfService = tenderSummaryPdfService;
     }
 
     [HttpPost("{tenderId:guid}/run")]
@@ -50,5 +54,43 @@ public class TenderAnalysisController : ControllerBase
         }
 
         return Ok(result);
+    }
+
+    [HttpGet("{tenderId:guid}/summary")]
+    [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSummary(Guid tenderId, CancellationToken cancellationToken)
+    {
+        var analysis = await _analysisWorkflowService.GetLatestAnalysisAsync(tenderId, cancellationToken);
+        if (analysis == null)
+        {
+            throw new EntityNotFoundException("TenderAnalysis", tenderId.ToString());
+        }
+
+        return Ok(new
+        {
+            analysis.DetailedSummary,
+            analysis.SummaryGeneratedAt,
+            analysis.DeadlineExtractionStatus,
+            analysis.ExtractedTenderDeadline,
+            analysis.ExtractedDeadlineConfidence,
+            analysis.ExtractionQualityScore,
+            analysis.ExtractionQualityBand
+        });
+    }
+
+    [HttpGet("{tenderId:guid}/summary/download")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DownloadSummary(Guid tenderId, CancellationToken cancellationToken)
+    {
+        var analysis = await _analysisWorkflowService.GetLatestAnalysisAsync(tenderId, cancellationToken);
+        if (analysis == null || string.IsNullOrWhiteSpace(analysis.DetailedSummary))
+        {
+            throw new EntityNotFoundException("TenderSummary", tenderId.ToString());
+        }
+
+        var bytes = _tenderSummaryPdfService.GeneratePdf(tenderId, analysis);
+        return File(bytes, "application/pdf", $"tender-{tenderId}-summary.pdf");
     }
 }

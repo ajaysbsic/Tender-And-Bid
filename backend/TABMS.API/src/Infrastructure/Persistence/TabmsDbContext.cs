@@ -12,6 +12,8 @@ public class TabmsDbContext : DbContext
     private readonly string _currentTenantId;
     private readonly ILogger<TabmsDbContext> _logger;
 
+    public string CurrentTenantId => _currentTenantId;
+
     public TabmsDbContext(DbContextOptions<TabmsDbContext> options, IHttpContextAccessor httpContextAccessor, ILogger<TabmsDbContext> logger)
         : base(options)
     {
@@ -92,12 +94,23 @@ public class TabmsDbContext : DbContext
         foreach (var entity in modelBuilder.Model.GetEntityTypes()
             .Where(e => e.ClrType.IsAssignableTo(tenantEntityType)))
         {
-            // Create filter expression: t => t.TenantId == _currentTenantId
+            // Create filter expression:
+            // t => string.IsNullOrWhiteSpace(CurrentTenantId) || t.TenantId == CurrentTenantId
             var parameter = System.Linq.Expressions.Expression.Parameter(entity.ClrType, "t");
             var property = System.Linq.Expressions.Expression.Property(parameter, "TenantId");
-            var constant = System.Linq.Expressions.Expression.Constant(_currentTenantId);
-            var comparison = System.Linq.Expressions.Expression.Equal(property, constant);
-            var lambda = System.Linq.Expressions.Expression.Lambda(comparison, parameter);
+
+            var contextInstance = System.Linq.Expressions.Expression.Constant(this);
+            var currentTenant = System.Linq.Expressions.Expression.Property(contextInstance, nameof(CurrentTenantId));
+
+            var isNullOrWhiteSpaceMethod = typeof(string).GetMethod(
+                nameof(string.IsNullOrWhiteSpace),
+                [typeof(string)])!;
+
+            var tenantMissing = System.Linq.Expressions.Expression.Call(isNullOrWhiteSpaceMethod, currentTenant);
+            var sameTenant = System.Linq.Expressions.Expression.Equal(property, currentTenant);
+            var condition = System.Linq.Expressions.Expression.OrElse(tenantMissing, sameTenant);
+
+            var lambda = System.Linq.Expressions.Expression.Lambda(condition, parameter);
 
             modelBuilder.Entity(entity.ClrType).HasQueryFilter(lambda);
         }

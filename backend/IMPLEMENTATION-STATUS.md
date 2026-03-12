@@ -20,7 +20,7 @@
 - ✅ **Logging** - Serilog structured logging with file rotation and console output
 
 ### Domain Model (26 entities)
-- ✅ **15 Core Entities** - Tender, Document, Clause, ComplianceAssessment, Deviation, CostSheet, CostBreakdown, RiskAssessment, RiskFactor, MitigationAction, BidDecision, ScoringFactor, TenderAnalysis, TenderSimilarity, Timeline
+- ✅ **15 Core Entities** - Tender, Document, Clause, ComplianceAssessment, Deviation, CostSheet, CostBreakdown, RiskAssessment, RiskFactor, MitigationAction, BidDecision, ScoringFactor, TenderAnalysis (now includes long-form summary fields), TenderSimilarity, Timeline
 - ✅ **11 Auth & AI Entities** - User, Role, Permission, UserRole, PromptTemplate, PromptVersion, AIDecisionLog, RuleDefinition, FeatureFlag, AuditLog, DocumentMetadata
 
 ### API Layer (Example Pattern)

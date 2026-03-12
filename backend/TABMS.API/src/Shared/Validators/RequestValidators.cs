@@ -47,7 +47,8 @@ public class CreateTenderRequestValidator : BaseValidator<CreateTenderRequest>
 
         RuleFor(x => x.TenderDeadline)
             .GreaterThan(DateTime.UtcNow).WithMessage("Tender deadline must be in the future")
-            .LessThan(DateTime.UtcNow.AddYears(5)).WithMessage("Tender deadline must be within 5 years");
+            .LessThan(DateTime.UtcNow.AddYears(5)).WithMessage("Tender deadline must be within 5 years")
+            .When(x => x.TenderDeadline.HasValue);
 
         RuleFor(x => x.Industry)
             .NotEmpty().WithMessage("Industry is required")
@@ -261,6 +262,19 @@ public class LogoutRequestValidator : BaseValidator<LogoutRequest>
     }
 }
 
+public class ForgotPasswordRequestValidator : BaseValidator<ForgotPasswordRequest>
+{
+    public ForgotPasswordRequestValidator()
+    {
+        AddStandardEmailRules(x => x.Email);
+        AddStandardPasswordRules(x => x.NewPassword);
+
+        RuleFor(x => x.TenantId)
+            .NotEmpty().WithMessage("TenantId is required")
+            .MaximumLength(100).WithMessage("TenantId cannot exceed 100 characters");
+    }
+}
+
 #endregion
 
 #region Admin Validators
@@ -317,7 +331,7 @@ public class UpsertFeatureFlagRequestValidator : BaseValidator<UpsertFeatureFlag
 public class UploadDocumentRequestValidator : BaseValidator<UploadDocumentRequest>
 {
     private static readonly string[] AllowedExtensions = { ".pdf", ".docx", ".xlsx", ".doc", ".xls" };
-    private const long MaxFileSizeBytes = 50 * 1024 * 1024; // 50 MB
+    private const long MaxFileSizeBytes = 1024L * 1024L * 1024L; // 1 GB
 
     public UploadDocumentRequestValidator()
     {

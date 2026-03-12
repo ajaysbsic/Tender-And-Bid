@@ -2,6 +2,7 @@ namespace TABMS.API.Controllers;
 
 using AutoMapper;
 using FluentValidation;
+using Microsoft.EntityFrameworkCore;
 using TABMS.API.AI.BackgroundJobs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -140,6 +141,8 @@ public class TendersController : ControllerBase
         {
             _logger.LogInformation("Creating new tender: {ProjectName}", request.ProjectName);
 
+            var tenantId = User.FindFirst("TenantId")?.Value ?? throw new InvalidOperationException("TenantId claim not found");
+
             // Validate request using FluentValidation
             var validationResult = await _createValidator.ValidateAsync(request);
             if (!validationResult.IsValid)
@@ -156,10 +159,17 @@ public class TendersController : ControllerBase
             var tender = _mapper.Map<Tender>(request);
             tender.Id = Guid.NewGuid();
             tender.CreatedAt = DateTime.UtcNow;
+            tender.TenantId = tenantId;
+            tender.TenderDeadline = request.TenderDeadline ?? DateTime.UtcNow.AddDays(30);
 
             // Set current user as creator
             var userId = User.FindFirst("sub")?.Value;
-            tender.CreatedBy = userId;
+            tender.CreatedBy = userId ?? "system";
+
+            if (!request.TenderDeadline.HasValue)
+            {
+                _logger.LogInformation("Tender deadline not provided for {TenderId}. Placeholder deadline was set pending AI extraction.", tender.Id);
+            }
 
             // Save to database
             await _tenderRepository.AddAsync(tender);
@@ -288,7 +298,15 @@ public class TendersController : ControllerBase
         {
             _logger.LogInformation("Getting tender progress for {TenderId}", id);
 
-            var tender = await _tenderRepository.GetByIdAsync(id);
+            // Must include Documents navigation property for progress calculation
+            var tender = await _tenderRepository.GetQueryable()
+                .Include(t => t.Documents)
+                .Include(t => t.ComplianceAssessments)
+                .Include(t => t.CostSheets)
+                .Include(t => t.RiskAssessments)
+                .Include(t => t.BidDecisions)
+                .FirstOrDefaultAsync(t => t.Id == id);
+                
             if (tender == null)
             {
                 throw new EntityNotFoundException("Tender", id.ToString());

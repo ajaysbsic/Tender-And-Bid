@@ -78,10 +78,11 @@ public class MappingProfile : Profile
             .ForMember(dest => dest.Roles, opt => opt.MapFrom(src => src.UserRoles.Select(ur => ur.Role != null ? ur.Role.Name : string.Empty).Where(r => !string.IsNullOrWhiteSpace(r)).ToList()));
 
         CreateMap<Tender, TenderProgressDto>()
+            .ForMember(dest => dest.TenderId, opt => opt.MapFrom(src => src.Id))
             .ForMember(dest => dest.DaysRemaining, opt => opt.MapFrom(src => (src.TenderDeadline - DateTime.UtcNow).Days))
             .ForMember(dest => dest.CompletionPercentage, opt => opt.MapFrom(src => CalculateCompletionPercentage(src)))
             .ForMember(dest => dest.CurrentStage, opt => opt.MapFrom(src => GetCurrentStage(src)))
-            .ForMember(dest => dest.BidRecommendation, opt => opt.MapFrom(src => src.BidDecisions != null ? src.BidDecisions.FirstOrDefault()!.Recommendation : null));
+            .ForMember(dest => dest.BidRecommendation, opt => opt.MapFrom(src => src.BidDecisions != null && src.BidDecisions.Any() ? src.BidDecisions.FirstOrDefault()!.Recommendation : null));
     }
 
     /// <summary>
@@ -103,11 +104,11 @@ public class MappingProfile : Profile
     /// </summary>
     private static string GetCurrentStage(Tender tender)
     {
-        if (tender.BidDecisions == null || !tender.BidDecisions.Any()) return "Decision";
-        if (tender.RiskAssessments == null || !tender.RiskAssessments.Any()) return "Risk Assessment";
-        if (tender.CostSheets == null || !tender.CostSheets.Any(cs => cs.CompletedAt.HasValue)) return "Cost Estimation";
-        if (tender.ComplianceAssessments == null || !tender.ComplianceAssessments.Any()) return "Compliance";
         if (!tender.Documents.Any(d => d.Status == "Parsed")) return "Document Parsing";
+        if (tender.ComplianceAssessments == null || !tender.ComplianceAssessments.Any()) return "Compliance";
+        if (tender.CostSheets == null || !tender.CostSheets.Any(cs => cs.CompletedAt.HasValue)) return "Cost Estimation";
+        if (tender.RiskAssessments == null || !tender.RiskAssessments.Any()) return "Risk Assessment";
+        if (tender.BidDecisions == null || !tender.BidDecisions.Any()) return "Decision";
         return "Complete";
     }
 }

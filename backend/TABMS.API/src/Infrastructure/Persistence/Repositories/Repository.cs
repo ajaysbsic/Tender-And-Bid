@@ -211,7 +211,9 @@ public class TenantRepository<T> : Repository<T> where T : TenantEntity
         IHttpContextAccessor httpContextAccessor,
         ILogger<TenantRepository<T>> logger) : base(context, logger)
     {
+        // Try JWT claim first, then fall back to X-Tenant-Id header
         _currentTenantId = httpContextAccessor?.HttpContext?.User?.FindFirst("TenantId")?.Value
+            ?? httpContextAccessor?.HttpContext?.Request?.Headers["X-Tenant-Id"].FirstOrDefault()
             ?? throw new InvalidOperationException("TenantId claim not found");
     }
 

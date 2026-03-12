@@ -1,6 +1,7 @@
 namespace TABMS.API.Modules.DashboardAnalytics.Services;
 
 using AutoMapper;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using TABMS.API.Infrastructure.Persistence;
 using TABMS.API.Shared.DTOs;
@@ -17,22 +18,30 @@ public class DashboardAnalyticsService : IDashboardAnalyticsService
 {
     private readonly TabmsDbContext _dbContext;
     private readonly IMapper _mapper;
+    private readonly IHttpContextAccessor _httpContextAccessor;
 
-    public DashboardAnalyticsService(TabmsDbContext dbContext, IMapper mapper)
+    public DashboardAnalyticsService(TabmsDbContext dbContext, IMapper mapper, IHttpContextAccessor httpContextAccessor)
     {
         _dbContext = dbContext;
         _mapper = mapper;
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    private string GetCurrentTenantId()
+    {
+        return _httpContextAccessor?.HttpContext?.User?.FindFirst("TenantId")?.Value ?? "";
     }
 
     public async Task<DashboardSummaryDto> GetSummaryAsync(int recentLimit = 10, CancellationToken cancellationToken = default)
     {
+        var tenantId = GetCurrentTenantId();
         var tendersQuery = _dbContext.Tenders
+            .Where(t => t.TenantId == tenantId && !t.IsDeleted)
             .Include(t => t.Documents)
             .Include(t => t.ComplianceAssessments)
             .Include(t => t.CostSheets)
             .Include(t => t.RiskAssessments)
-            .Include(t => t.BidDecisions)
-            .Where(t => !t.IsDeleted);
+            .Include(t => t.BidDecisions);
 
         var tenders = await tendersQuery
             .OrderByDescending(t => t.CreatedAt)
@@ -71,13 +80,14 @@ public class DashboardAnalyticsService : IDashboardAnalyticsService
 
     public async Task<List<TenderProgressDto>> GetRecentTendersAsync(int limit = 10, CancellationToken cancellationToken = default)
     {
+        var tenantId = GetCurrentTenantId();
         var tenders = await _dbContext.Tenders
+            .Where(t => t.TenantId == tenantId && !t.IsDeleted)
             .Include(t => t.Documents)
             .Include(t => t.ComplianceAssessments)
             .Include(t => t.CostSheets)
             .Include(t => t.RiskAssessments)
             .Include(t => t.BidDecisions)
-            .Where(t => !t.IsDeleted)
             .OrderByDescending(t => t.UpdatedAt ?? t.CreatedAt)
             .Take(Math.Clamp(limit, 1, 100))
             .ToListAsync(cancellationToken);
@@ -87,13 +97,14 @@ public class DashboardAnalyticsService : IDashboardAnalyticsService
 
     public async Task<List<TenderProgressDto>> GetPipelineAsync(string? stage = null, CancellationToken cancellationToken = default)
     {
+        var tenantId = GetCurrentTenantId();
         var tenders = await _dbContext.Tenders
+            .Where(t => t.TenantId == tenantId && !t.IsDeleted)
             .Include(t => t.Documents)
             .Include(t => t.ComplianceAssessments)
             .Include(t => t.CostSheets)
             .Include(t => t.RiskAssessments)
             .Include(t => t.BidDecisions)
-            .Where(t => !t.IsDeleted)
             .OrderBy(t => t.TenderDeadline)
             .ToListAsync(cancellationToken);
 

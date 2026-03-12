@@ -4,6 +4,8 @@ using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using TABMS.API.AI.SignalR;
 using TABMS.API.Infrastructure.Persistence;
+using TABMS.API.Modules.DocumentIntelligence.Services;
+using TABMS.API.Modules.TenderAnalysis.Services;
 using TABMS.API.Shared.Models;
 
 public interface IAnalysisPipelineJobService
@@ -34,17 +36,23 @@ public class DocumentPipelineJob
     private readonly IBackgroundJobClient _backgroundJobClient;
     private readonly IJobStatusNotifier _notifier;
     private readonly ILogger<DocumentPipelineJob> _logger;
+    private readonly ITenderSummaryService _summaryService;
+    private readonly IDocumentParsingService _documentParsingService;
 
     public DocumentPipelineJob(
         TabmsDbContext dbContext,
         IBackgroundJobClient backgroundJobClient,
         IJobStatusNotifier notifier,
-        ILogger<DocumentPipelineJob> logger)
+        ILogger<DocumentPipelineJob> logger,
+        ITenderSummaryService summaryService,
+        IDocumentParsingService documentParsingService)
     {
         _dbContext = dbContext;
         _backgroundJobClient = backgroundJobClient;
         _notifier = notifier;
         _logger = logger;
+        _summaryService = summaryService;
+        _documentParsingService = documentParsingService;
     }
 
     [AutomaticRetry(Attempts = 1)]
@@ -70,6 +78,49 @@ public class DocumentPipelineJob
         await _notifier.NotifyTenderStageAsync(tenderId, "DocumentParsing", "Running", "Document analysis started", 10, cancellationToken);
         await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
 
+        var pendingDocuments = await _dbContext.Documents
+            .IgnoreQueryFilters()
+            .Where(d => d.TenderId == tenderId && d.TenantId == tenantId && !d.IsDeleted)
+            .OrderBy(d => d.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        var parsedCount = 0;
+        foreach (var document in pendingDocuments)
+        {
+            if (document.Status == "Parsed")
+            {
+                continue;
+            }
+
+            try
+            {
+                document.Status = "Parsing";
+                document.UpdatedAt = DateTime.UtcNow;
+                document.UpdatedBy = userId;
+                await _dbContext.SaveChangesAsync(cancellationToken);
+
+                await _documentParsingService.ParseDocumentAsync(document.Id, cancellationToken);
+                parsedCount++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Background parse failed for DocumentId={DocumentId}", document.Id);
+                document.Status = "Failed";
+                document.ErrorMessage = ex.Message;
+                document.UpdatedAt = DateTime.UtcNow;
+                document.UpdatedBy = userId;
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+        }
+
+        await _notifier.NotifyTenderStageAsync(
+            tenderId,
+            "DocumentParsing",
+            "Completed",
+            $"Parsed documents completed. Parsed={parsedCount}/{pendingDocuments.Count}",
+            40,
+            cancellationToken);
+
         var analysis = await _dbContext.TenderAnalyses
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(a => a.TenderId == tenderId && a.TenantId == tenantId && !a.IsDeleted, cancellationToken);
@@ -82,30 +133,49 @@ public class DocumentPipelineJob
                 TenantId = tenantId,
                 TenderId = tenderId,
                 ScopeSummary = "Auto-generated document summary placeholder",
+                DetailedSummary = null,
+                SummaryGeneratedAt = null,
                 FitScore = 75,
                 FitAssessment = "Medium",
                 CompletedAt = DateTime.UtcNow,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = userId
             };
+
             await _dbContext.TenderAnalyses.AddAsync(analysis, cancellationToken);
         }
         else
         {
             analysis.ScopeSummary = "Auto-updated document summary placeholder";
-            analysis.CompletedAt = DateTime.UtcNow;
-            analysis.UpdatedAt = DateTime.UtcNow;
-            analysis.UpdatedBy = userId;
+            // keep any existing detailed summary
         }
 
+        // make sure we persist changes before queuing further jobs
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _notifier.NotifyTenderStageAsync(tenderId, "DocumentParsing", "Completed", "Document analysis completed", 35, cancellationToken);
+        // request AI-generated long-form summary using the latest document for the tender
+        try
+        {
+            var latestDoc = await _dbContext.Documents
+                .Where(d => d.TenderId == tenderId && d.TenantId == tenantId && !d.IsDeleted && d.Status == "Parsed")
+                .OrderByDescending(d => d.UpdatedAt ?? d.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (latestDoc != null)
+            {
+                await _summaryService.GenerateSummaryAsync(latestDoc.Id, cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to request summary for tender {TenderId}", tenderId);
+            // don't fail pipeline, continue with other jobs
+        }
 
         _backgroundJobClient.Enqueue<ComplianceAssessmentJob>(j =>
             j.ExecuteAsync(tenderId, tenantId, userId, correlationId, CancellationToken.None));
     }
-}
+
+} // end DocumentPipelineJob
 
 public class ComplianceAssessmentJob
 {

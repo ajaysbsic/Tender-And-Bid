@@ -38,7 +38,8 @@ public class BidDecisionService : IBidDecisionService
             .FirstOrDefaultAsync(t => t.Id == request.TenderId && !t.IsDeleted, cancellationToken)
             ?? throw new InvalidOperationException($"Tender {request.TenderId} not found");
 
-        var score = CalculateOverallScore(tender);
+        var deadlineStatus = await GetDeadlineExtractionStatusAsync(tender.Id, cancellationToken);
+        var score = CalculateOverallScore(tender, deadlineStatus);
         var winProbability = CalculateWinProbability(score, tender);
         var recommendation = request.Recommendation;
 
@@ -67,10 +68,11 @@ public class BidDecisionService : IBidDecisionService
             .FirstOrDefaultAsync(t => t.Id == tenderId && !t.IsDeleted, cancellationToken)
             ?? throw new InvalidOperationException($"Tender {tenderId} not found");
 
-        var score = CalculateOverallScore(tender);
+        var deadlineStatus = await GetDeadlineExtractionStatusAsync(tender.Id, cancellationToken);
+        var score = CalculateOverallScore(tender, deadlineStatus);
         var winProbability = CalculateWinProbability(score, tender);
         var recommendation = score >= 70 ? "Bid" : score >= 50 ? "Hold" : "No Bid";
-        var justification = BuildJustification(tender, score, winProbability);
+        var justification = BuildJustification(tender, score, winProbability, deadlineStatus);
 
         var decision = await UpsertDecisionAsync(
             tender,
@@ -147,7 +149,8 @@ public class BidDecisionService : IBidDecisionService
         decision.DecisionDate = DateTime.UtcNow;
         decision.DecidedBy = userId;
 
-        foreach (var factor in BuildScoringFactors(tender, decision.Id, tenantId, userId))
+        var deadlineStatus = await GetDeadlineExtractionStatusAsync(tender.Id, cancellationToken);
+        foreach (var factor in BuildScoringFactors(tender, decision.Id, tenantId, userId, deadlineStatus))
         {
             decision.ScoringFactors!.Add(factor);
         }
@@ -170,7 +173,7 @@ public class BidDecisionService : IBidDecisionService
         }, cancellationToken);
     }
 
-    private static double CalculateOverallScore(Tender tender)
+    private static double CalculateOverallScore(Tender tender, string deadlineStatus)
     {
         var latestRisk = tender.RiskAssessments?.OrderByDescending(r => r.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
         var latestCompliance = tender.ComplianceAssessments?.OrderByDescending(c => c.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
@@ -188,8 +191,11 @@ public class BidDecisionService : IBidDecisionService
             costComponent = Math.Max(0, 100 - variancePct);
         }
 
+        var hasExtractedDeadline = string.Equals(deadlineStatus, "Extracted", StringComparison.OrdinalIgnoreCase);
         var deadlineDays = (tender.TenderDeadline - DateTime.UtcNow).TotalDays;
-        var timelineComponent = deadlineDays < 7 ? 30 : deadlineDays < 21 ? 60 : 85;
+        var timelineComponent = !hasExtractedDeadline
+            ? 55
+            : deadlineDays < 7 ? 30 : deadlineDays < 21 ? 60 : 85;
 
         var weighted = (riskComponent * 0.35) + (complianceComponent * 0.30) + (costComponent * 0.20) + (timelineComponent * 0.15);
         return Math.Clamp(weighted, 0, 100);
@@ -203,15 +209,15 @@ public class BidDecisionService : IBidDecisionService
         return final;
     }
 
-    private static string BuildJustification(Tender tender, double score, double winProbability)
+    private static string BuildJustification(Tender tender, double score, double winProbability, string deadlineStatus)
     {
         var latestRisk = tender.RiskAssessments?.OrderByDescending(r => r.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
         var latestCompliance = tender.ComplianceAssessments?.OrderByDescending(c => c.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
 
-        return $"Auto-evaluated score {score:F1} with win probability {(winProbability * 100):F1}%. Risk level: {latestRisk?.RiskLevel ?? "Unknown"}; Compliance score: {latestCompliance?.ComplianceScore:F1}.";
+        return $"Auto-evaluated score {score:F1} with win probability {(winProbability * 100):F1}%. Risk level: {latestRisk?.RiskLevel ?? "Unknown"}; Compliance score: {latestCompliance?.ComplianceScore:F1}; Deadline extraction status: {deadlineStatus}.";
     }
 
-    private static List<ScoringFactor> BuildScoringFactors(Tender tender, Guid decisionId, string tenantId, string userId)
+    private static List<ScoringFactor> BuildScoringFactors(Tender tender, Guid decisionId, string tenantId, string userId, string deadlineStatus)
     {
         var latestRisk = tender.RiskAssessments?.OrderByDescending(r => r.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
         var latestCompliance = tender.ComplianceAssessments?.OrderByDescending(c => c.CompletedAt ?? DateTime.MinValue).FirstOrDefault();
@@ -220,8 +226,11 @@ public class BidDecisionService : IBidDecisionService
         var riskScore = latestRisk == null ? 50 : Math.Max(0, 100 - latestRisk.OverallRiskScore);
         var complianceScore = latestCompliance == null ? 60 : latestCompliance.ComplianceScore;
         var costScore = latestCost == null ? 60 : 75;
+        var hasExtractedDeadline = string.Equals(deadlineStatus, "Extracted", StringComparison.OrdinalIgnoreCase);
         var timelineDays = (tender.TenderDeadline - DateTime.UtcNow).TotalDays;
-        var timelineScore = timelineDays < 7 ? 30 : timelineDays < 21 ? 60 : 85;
+        var timelineScore = !hasExtractedDeadline
+            ? 55
+            : timelineDays < 7 ? 30 : timelineDays < 21 ? 60 : 85;
 
         return new List<ScoringFactor>
         {
@@ -245,6 +254,27 @@ public class BidDecisionService : IBidDecisionService
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userId
         };
+    }
+
+    private async Task<string> GetDeadlineExtractionStatusAsync(Guid tenderId, CancellationToken cancellationToken)
+    {
+        var latestParsedDocId = await _dbContext.Documents
+            .Where(d => d.TenderId == tenderId && d.Status == "Parsed" && !d.IsDeleted)
+            .OrderByDescending(d => d.UpdatedAt ?? d.CreatedAt)
+            .Select(d => d.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (latestParsedDocId == Guid.Empty)
+        {
+            return "NotFound";
+        }
+
+        var value = await _dbContext.DocumentMetadata
+            .Where(m => m.DocumentId == latestParsedDocId && !m.IsDeleted && m.Key == "DeadlineExtractionStatus")
+            .Select(m => m.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return string.IsNullOrWhiteSpace(value) ? "NotFound" : value;
     }
 
     private static BidDecisionDto ToDto(BidDecision decision)

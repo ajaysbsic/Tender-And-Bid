@@ -1,6 +1,7 @@
 namespace TABMS.API.Modules.RiskEngine.Services;
 
 using Microsoft.EntityFrameworkCore;
+using System.Globalization;
 using TABMS.API.DomainEvents;
 using TABMS.API.Infrastructure.Persistence;
 using TABMS.API.Shared.DTOs;
@@ -41,7 +42,9 @@ public class RiskAssessmentService : IRiskAssessmentService
             .OrderByDescending(c => c.CompletedAt ?? DateTime.MinValue)
             .FirstOrDefault();
 
-        var riskFactors = BuildRiskFactors(tender, latestCompliance);
+        var deadlineStatus = await GetDeadlineExtractionStatusAsync(tender.Id, cancellationToken);
+
+        var riskFactors = BuildRiskFactors(tender, latestCompliance, deadlineStatus);
         var overallRiskScore = riskFactors.Count == 0 ? 0 : riskFactors.Average(r => r.ExposureScore) * 10;
         overallRiskScore = Math.Min(overallRiskScore, 100);
         var riskLevel = MapRiskLevel(overallRiskScore);
@@ -151,12 +154,25 @@ public class RiskAssessmentService : IRiskAssessmentService
         return assessment == null ? null : ToDto(assessment);
     }
 
-    private static List<RiskFactor> BuildRiskFactors(Tender tender, ComplianceAssessment? compliance)
+    private static List<RiskFactor> BuildRiskFactors(Tender tender, ComplianceAssessment? compliance, string deadlineStatus)
     {
         var factors = new List<RiskFactor>();
 
+        var hasExtractedDeadline = string.Equals(deadlineStatus, "Extracted", StringComparison.OrdinalIgnoreCase);
         var daysToDeadline = (tender.TenderDeadline - DateTime.UtcNow).TotalDays;
-        if (daysToDeadline < 7)
+        if (!hasExtractedDeadline)
+        {
+            factors.Add(new RiskFactor
+            {
+                TenantId = string.Empty,
+                RiskAssessmentId = Guid.Empty,
+                Category = "Operational",
+                Description = "Tender deadline could not be extracted with confidence. Timeline uncertainty remains high.",
+                ImpactScore = 7,
+                ProbabilityScore = 0.7
+            });
+        }
+        else if (daysToDeadline < 7)
         {
             factors.Add(new RiskFactor
             {
@@ -250,6 +266,27 @@ public class RiskAssessmentService : IRiskAssessmentService
         }
 
         return factors;
+    }
+
+    private async Task<string> GetDeadlineExtractionStatusAsync(Guid tenderId, CancellationToken cancellationToken)
+    {
+        var latestParsedDocId = await _dbContext.Documents
+            .Where(d => d.TenderId == tenderId && d.Status == "Parsed" && !d.IsDeleted)
+            .OrderByDescending(d => d.UpdatedAt ?? d.CreatedAt)
+            .Select(d => d.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (latestParsedDocId == Guid.Empty)
+        {
+            return "NotFound";
+        }
+
+        var value = await _dbContext.DocumentMetadata
+            .Where(m => m.DocumentId == latestParsedDocId && !m.IsDeleted && m.Key == "DeadlineExtractionStatus")
+            .Select(m => m.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return string.IsNullOrWhiteSpace(value) ? "NotFound" : value;
     }
 
     private static string MapRiskLevel(double score)

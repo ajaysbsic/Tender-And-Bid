@@ -54,6 +54,8 @@ public class TimelineService : ITimelineService
 
     public async Task<List<TimelineMilestoneDto>> GetByTenderAsync(Guid tenderId, CancellationToken cancellationToken = default)
     {
+        await EnsureDefaultMilestonesAsync(tenderId, cancellationToken);
+
         var milestones = await _dbContext.Timelines
             .Where(t => t.TenderId == tenderId && !t.IsDeleted)
             .OrderBy(t => t.ScheduledDate)
@@ -143,5 +145,93 @@ public class TimelineService : ITimelineService
             UpdatedAt = entity.UpdatedAt,
             CreatedBy = entity.CreatedBy
         };
+    }
+
+    private async Task EnsureDefaultMilestonesAsync(Guid tenderId, CancellationToken cancellationToken)
+    {
+        var hasMilestones = await _dbContext.Timelines
+            .AnyAsync(t => t.TenderId == tenderId && !t.IsDeleted, cancellationToken);
+
+        if (hasMilestones)
+        {
+            return;
+        }
+
+        var tender = await _dbContext.Tenders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tenderId && !t.IsDeleted, cancellationToken);
+
+        if (tender == null)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var kickoffDate = now.Date.AddDays(1);
+        var parsingDate = now.Date.AddDays(2);
+        var reviewDate = tender.TenderDeadline.Date.AddDays(-14);
+
+        if (reviewDate <= parsingDate)
+        {
+            reviewDate = parsingDate.AddDays(1);
+        }
+
+        var submissionDate = tender.TenderDeadline.Date;
+        if (submissionDate <= reviewDate)
+        {
+            submissionDate = reviewDate.AddDays(1);
+        }
+
+        var defaults = new[]
+        {
+            new TimelineEntity
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tender.TenantId,
+                TenderId = tender.Id,
+                Milestone = "Kickoff & Planning",
+                ScheduledDate = kickoffDate,
+                Status = "Pending",
+                CreatedAt = now,
+                CreatedBy = "system"
+            },
+            new TimelineEntity
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tender.TenantId,
+                TenderId = tender.Id,
+                Milestone = "Document Parsing Completed",
+                ScheduledDate = parsingDate,
+                Status = "Pending",
+                CreatedAt = now,
+                CreatedBy = "system"
+            },
+            new TimelineEntity
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tender.TenantId,
+                TenderId = tender.Id,
+                Milestone = "Compliance / Risk / Cost Review",
+                ScheduledDate = reviewDate,
+                Status = "Pending",
+                CreatedAt = now,
+                CreatedBy = "system"
+            },
+            new TimelineEntity
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tender.TenantId,
+                TenderId = tender.Id,
+                Milestone = "Bid Submission",
+                ScheduledDate = submissionDate,
+                Status = "Pending",
+                CreatedAt = now,
+                CreatedBy = "system"
+            }
+        };
+
+        await _dbContext.Timelines.AddRangeAsync(defaults, cancellationToken);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Seeded default timeline milestones for TenderId={TenderId}", tenderId);
     }
 }

@@ -3,6 +3,7 @@ namespace TABMS.API.Controllers;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
 using TABMS.API.Modules.Auth;
 using TABMS.API.Shared.DTOs;
 using AppValidationException = TABMS.API.Shared.Exceptions.ValidationException;
@@ -17,6 +18,7 @@ public class AuthController : ControllerBase
     private readonly IValidator<RegisterRequest> _registerValidator;
     private readonly IValidator<RefreshTokenRequest> _refreshValidator;
     private readonly IValidator<LogoutRequest> _logoutValidator;
+    private readonly IValidator<ForgotPasswordRequest> _forgotPasswordValidator;
     private readonly ILogger<AuthController> _logger;
 
     public AuthController(
@@ -25,6 +27,7 @@ public class AuthController : ControllerBase
         IValidator<RegisterRequest> registerValidator,
         IValidator<RefreshTokenRequest> refreshValidator,
         IValidator<LogoutRequest> logoutValidator,
+        IValidator<ForgotPasswordRequest> forgotPasswordValidator,
         ILogger<AuthController> logger)
     {
         _authService = authService;
@@ -32,6 +35,7 @@ public class AuthController : ControllerBase
         _registerValidator = registerValidator;
         _refreshValidator = refreshValidator;
         _logoutValidator = logoutValidator;
+        _forgotPasswordValidator = forgotPasswordValidator;
         _logger = logger;
     }
 
@@ -97,8 +101,17 @@ public class AuthController : ControllerBase
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Logout([FromBody] LogoutRequest request, CancellationToken cancellationToken)
     {
+        if (request == null)
+        {
+            throw new AppValidationException(new Dictionary<string, string[]>
+            {
+                ["request"] = new[] { "Request body is required." }
+            });
+        }
+
         var validationResult = await _logoutValidator.ValidateAsync(request, cancellationToken);
         if (!validationResult.IsValid)
         {
@@ -107,10 +120,34 @@ public class AuthController : ControllerBase
                 .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray()));
         }
 
-        var userId = User.FindFirst("sub")?.Value ?? throw new InvalidOperationException("sub claim not found");
-        var tenantId = User.FindFirst("TenantId")?.Value ?? throw new InvalidOperationException("TenantId claim not found");
+        var userId = User.FindFirst("sub")?.Value
+            ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        var tenantId = User.FindFirst("TenantId")?.Value;
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(tenantId))
+        {
+            return Unauthorized(new { message = "Invalid or expired authentication token." });
+        }
 
         await _authService.LogoutAsync(request, userId, tenantId, cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)
+    {
+        var validationResult = await _forgotPasswordValidator.ValidateAsync(request, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            throw new AppValidationException(validationResult.Errors
+                .GroupBy(e => e.PropertyName)
+                .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray()));
+        }
+
+        await _authService.ForgotPasswordAsync(request, cancellationToken);
         return NoContent();
     }
 }
