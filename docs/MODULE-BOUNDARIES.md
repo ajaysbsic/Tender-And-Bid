@@ -51,6 +51,7 @@ Each module is a separate domain with **clear boundaries** and **single responsi
 
 **Outputs:**
 - Scope summary (what is being procured)
+- Detailed AI‑generated narrative summary (2–3 pages) describing scope, risks, requirements, and notable clauses
 - Requirements breakdown (qty, specs, timeline)
 - Fit assessment (does company have capability)
 - Recommendation score

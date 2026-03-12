@@ -12,7 +12,7 @@
   - `Documents`
   - `Clauses`
   - `DocumentMetadata`
-  - `TenderAnalyses`
+  - `TenderAnalyses` (now includes `DetailedSummary` and `SummaryGeneratedAt` for AI-generated long-form summaries)
 - Compliance/Risk/Cost/Decision:
   - `ComplianceAssessments`
   - `Deviations`

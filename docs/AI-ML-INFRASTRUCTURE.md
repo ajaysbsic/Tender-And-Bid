@@ -1,6 +1,14 @@
 # TABMS AI/ML Infrastructure Requirements
 
-**All 10 critical requirements + bonus are implemented in Phase 1 modular monolith.**
+**Implementation status is mixed: architectural foundations exist, and core tender-intake/summary workflow is being corrected in phases.**
+
+## Current correction focus (Phase 1 stabilization)
+
+- Remove deadline as a required user input at tender intake.
+- Extract deadline from tender documents and continue with `NotFound` when unavailable.
+- Standardize AI output into mandatory tender categories with optional discovered categories.
+- Move summary output toward a concise downloadable report contract.
+- Improve large-document handling and chunked processing for high-page tenders.
 
 ## The 10 Core Requirements
 
@@ -10,6 +18,7 @@
 Central hub funnels all AI requests:
 - Single responsibility: manage OpenAI interaction
 - Handles: prompt versioning, token tracking, security, routing
+- Supports multiple use‑cases (analysis, compliance, risk, **tender summaries**)
 - All modules call `IAIOrchestrator` (never call OpenAI directly)
 
 ```csharp
@@ -29,6 +38,7 @@ public interface IAIOrchestrator
 Long-running workflows don't block API:
 - Document parsing (100MB PDF → 5 minutes)
 - AI analysis (multiple LLM calls → queue)
+- Document summaries (long‑form narrative generated after parsing)
 - Batch scoring (1000 tenders → hourly job)
 
 ```csharp
