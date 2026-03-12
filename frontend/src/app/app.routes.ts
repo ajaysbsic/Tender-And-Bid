@@ -14,6 +14,7 @@ export const appRoutes: Routes = [
   { path: 'risk', canActivate: [authGuard], loadComponent: () => import('./modules/risk/risk.component').then((m) => m.RiskComponent) },
   { path: 'cost', canActivate: [authGuard], loadComponent: () => import('./modules/cost/cost.component').then((m) => m.CostComponent) },
   { path: 'decision', canActivate: [authGuard], loadComponent: () => import('./modules/decision/decision.component').then((m) => m.DecisionComponent) },
+  { path: 'summary', canActivate: [authGuard], loadComponent: () => import('./modules/summary/summary.component').then((m) => m.SummaryComponent) },
   { path: 'standards', canActivate: [authGuard], loadComponent: () => import('./modules/standards/standards.component').then((m) => m.StandardsComponent) },
   { path: 'feasibility', canActivate: [authGuard], loadComponent: () => import('./modules/feasibility/feasibility.component').then((m) => m.FeasibilityComponent) },
   { path: 'admin', canActivate: [authGuard], loadComponent: () => import('./modules/admin/admin.component').then((m) => m.AdminComponent) },

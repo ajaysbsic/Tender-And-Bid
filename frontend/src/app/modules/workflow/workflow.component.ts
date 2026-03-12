@@ -70,12 +70,28 @@ import {
       <article class="panel two-col" *ngIf="selectedTenderId()">
         <div>
           <h3>Assessment Snapshot</h3>
+          <div *ngIf="missingArtifacts.length > 0">
+            <p>Not generated yet:</p>
+            <ul>
+              <li *ngFor="let artifact of missingArtifacts">{{ artifact }}</li>
+            </ul>
+          </div>
           <p>Fit Score: {{ latestAnalysis()?.fitScore ?? 'N/A' }}</p>
           <p>Compliance: {{ latestCompliance()?.complianceScore ?? 'N/A' }}</p>
           <p>Risk: {{ latestRisk()?.overallRiskScore ?? 'N/A' }} ({{ latestRisk()?.riskLevel || 'N/A' }})</p>
           <p>Bid Price: {{ latestCost()?.proposedBidPrice ?? 'N/A' }}</p>
           <p>Decision: {{ latestDecision()?.recommendation || 'N/A' }}</p>
           <p>Feasibility: {{ feasibility()?.overallFeasibilityScore ?? 'N/A' }}</p>
+          <p>Deadline Extraction: {{ latestAnalysis()?.deadlineExtractionStatus || 'NotFound' }}</p>
+          <p>Extracted Deadline: {{ latestAnalysis()?.extractedTenderDeadline ? (latestAnalysis()?.extractedTenderDeadline | date: 'medium') : 'Not Found' }}</p>
+          <p>Extraction Quality: {{ latestAnalysis()?.extractionQualityBand || 'N/A' }} ({{ latestAnalysis()?.extractionQualityScore ?? 'N/A' }})</p>
+          <div *ngIf="latestAnalysis()?.detailedSummary">
+            <h4>Document Summary</h4>
+            <p class="summary-teaser">
+              {{ summaryTeaser }}<span *ngIf="summaryTooLong">...</span>
+            </p>
+            <button type="button" (click)="downloadSummary()">Download full summary</button>
+          </div>
         </div>
         <div>
           <h3>Timeline</h3>
@@ -84,7 +100,7 @@ import {
               {{ milestone.milestone }} - {{ milestone.status }} - {{ milestone.scheduledDate | date: 'mediumDate' }}
             </li>
           </ul>
-          <p *ngIf="timeline().length === 0">No milestones available.</p>
+          <p *ngIf="timeline().length === 0">No milestones available yet.</p>
         </div>
       </article>
 
@@ -258,6 +274,7 @@ export class WorkflowComponent implements OnInit, OnDestroy {
     }
 
     this.loading.set(true);
+    // fetch analysis, which now includes summary fields
     this.errorMessage.set('');
 
     forkJoin({
@@ -292,6 +309,22 @@ export class WorkflowComponent implements OnInit, OnDestroy {
     this.showAllDecisionFactors.set(!this.showAllDecisionFactors());
   }
 
+  downloadSummary(): void {
+    const tenderId = this.selectedTenderId();
+    if (!tenderId) {
+      return;
+    }
+
+    this.workflowService.downloadSummary(tenderId).subscribe((blob) => {
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `tender-${tenderId}-summary.pdf`;
+      anchor.click();
+      window.URL.revokeObjectURL(url);
+    });
+  }
+
   getVisibleScoringFactors(decision: BidDecisionDto): NonNullable<BidDecisionDto['scoringFactors']> {
     const factors = decision.scoringFactors ?? [];
     if (this.showAllDecisionFactors()) {
@@ -312,6 +345,40 @@ export class WorkflowComponent implements OnInit, OnDestroy {
     }
 
     return tenders[0].id;
+  }
+
+  get summaryTeaser(): string {
+    return this.latestAnalysis()?.detailedSummary?.slice(0, 250) ?? '';
+  }
+
+  get summaryTooLong(): boolean {
+    return (this.latestAnalysis()?.detailedSummary?.length ?? 0) > 250;
+  }
+
+  get missingArtifacts(): string[] {
+    const missing: string[] = [];
+
+    if (!this.latestAnalysis()) {
+      missing.push('Tender analysis');
+    }
+
+    if (!this.latestCompliance()) {
+      missing.push('Compliance assessment');
+    }
+
+    if (!this.latestRisk()) {
+      missing.push('Risk assessment');
+    }
+
+    if (!this.latestCost()) {
+      missing.push('Cost estimation');
+    }
+
+    if (!this.latestDecision()) {
+      missing.push('Bid decision');
+    }
+
+    return missing;
   }
 
   loadStandards(): void {

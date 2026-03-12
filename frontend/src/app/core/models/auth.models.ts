@@ -23,6 +23,12 @@ export interface LogoutRequest {
   revokeAllSessions: boolean;
 }
 
+export interface ForgotPasswordRequest {
+  email: string;
+  tenantId: string;
+  newPassword: string;
+}
+
 export interface UserDto {
   id: string;
   email: string;

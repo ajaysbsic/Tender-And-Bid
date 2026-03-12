@@ -49,10 +49,26 @@ export interface TenderProgressDto {
 export interface TenderAnalysisDto extends BaseDto {
   tenderId: string;
   scopeSummary?: string;
+  detailedSummary?: string;
+  summaryGeneratedAt?: string;
   estimatedValue?: number;
   fitScore: number;
   fitAssessment?: string;
+  deadlineExtractionStatus?: string;
+  extractedTenderDeadline?: string;
+  extractedDeadlineConfidence?: number;
+  extractionQualityScore?: number;
+  extractionQualityBand?: string;
+  categorySummaries?: TenderCategorySummaryDto[];
   completedAt?: string;
+}
+
+export interface TenderCategorySummaryDto {
+  categoryKey: string;
+  categoryTitle: string;
+  summary: string;
+  confidence?: number;
+  isMandatoryCategory: boolean;
 }
 
 export interface FullAnalysisRunResponse {
@@ -167,6 +183,16 @@ export interface MakeBidDecisionRequest {
   justification?: string;
 }
 
+export interface CreateTenderRequest {
+  projectName: string;
+  budget: number;
+  tenderDeadline?: string;
+  description?: string;
+  industry: string;
+  countryCode: string;
+  client?: string;
+}
+
 export interface TimelineMilestoneDto extends BaseDto {
   tenderId: string;
   milestone: string;
@@ -201,12 +227,23 @@ export interface LotamWinnerDto {
   primaryIndustry: string;
 }
 
+export interface LotamCompanyEligibilityDto {
+  companyName: string;
+  isEligible: boolean;
+  matchScore: number;
+  matchedRequirements: string[];
+  missingRequirements: string[];
+  reasons: string[];
+}
+
 export interface LotamExtractionSummaryDto {
   clauseCount: number;
   sourceTypes: string[];
   tableRowCount: number;
   ocrHookTriggered: boolean;
   usedFallback: boolean;
+  extractionQualityScore: number;
+  extractionQualityBand: string;
 }
 
 export interface LotamComparisonResultDto {
@@ -219,6 +256,10 @@ export interface LotamComparisonResultDto {
   confidenceScore: number;
   keyFactors: string[];
   ineligibilityReasons: string[];
+  evaluatedCompanyCount: number;
+  eligibleCompanyCount: number;
+  companyEvaluations: LotamCompanyEligibilityDto[];
+  eligibleCompanies: LotamCompanyEligibilityDto[];
   topWinningCompanies: LotamWinnerDto[];
   tenderDocumentExtraction: LotamExtractionSummaryDto;
   lotamDocumentExtraction: LotamExtractionSummaryDto;
@@ -302,6 +343,15 @@ export interface ParsedDocumentResult {
   tableRows: TableRowExtractionResult[];
   ocrHookTriggered: boolean;
   usedFallback: boolean;
+  estimatedPageCount?: number;
+  parseChunkCount?: number;
+  extractionQualityScore?: number;
+  extractionQualityBand?: string;
+}
+
+export interface DocumentSummaryResponse {
+  detailedSummary?: string;
+  summaryGeneratedAt?: string;
 }
 
 export interface JobTriggerResponse {

@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, finalize, mapTo, tap, throwError } from 'rxjs';
 
-import { AuthenticationResponse, LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest, UserDto } from '../models/auth.models';
+import { AuthenticationResponse, ForgotPasswordRequest, LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest, UserDto } from '../models/auth.models';
 
 const ACCESS_TOKEN_KEY = 'tabms.access-token';
 const REFRESH_TOKEN_KEY = 'tabms.refresh-token';
@@ -25,6 +25,10 @@ export class AuthService {
 
   register(payload: RegisterRequest): Observable<UserDto> {
     return this.http.post<UserDto>(`${this.apiBaseUrl}/register`, payload);
+  }
+
+  forgotPassword(payload: ForgotPasswordRequest): Observable<void> {
+    return this.http.post<void>(`${this.apiBaseUrl}/forgot-password`, payload);
   }
 
   refreshToken(): Observable<AuthenticationResponse> {

@@ -7,7 +7,9 @@ import { JobStatusService } from '../../core/services/job-status.service';
 import { TenderContextService } from '../../core/services/tender-context.service';
 import { WorkflowService } from '../../core/services/workflow.service';
 import {
+  CreateTenderRequest,
   DocumentDto,
+  DocumentSummaryResponse,
   JobTriggerResponse,
   ParsedDocumentResult,
   TenderDto,
@@ -23,10 +25,27 @@ import {
     <section class="grid">
       <h2>Documents & Parsing</h2>
 
+      <article class="panel">
+        <h3>Tender Intake</h3>
+        <p class="muted">Upload a tender first. If no tender is selected, the system auto-creates an internal analysis record from this intake.</p>
+
+        <label for="intake-project">Project name (optional)</label>
+        <input id="intake-project" type="text" [(ngModel)]="intake.projectName" placeholder="Auto-derived from file name if empty" />
+
+        <label for="intake-industry">Industry</label>
+        <select id="intake-industry" [(ngModel)]="intake.industry">
+          <option *ngFor="let industry of industries" [value]="industry">{{ industry }}</option>
+        </select>
+
+        <label for="intake-country">Country code</label>
+        <input id="intake-country" type="text" [(ngModel)]="intake.countryCode" maxlength="2" placeholder="e.g. SA" />
+
+      </article>
+
       <article class="panel controls">
         <label for="doc-tender">Tender</label>
         <select id="doc-tender" [ngModel]="selectedTenderId()" (ngModelChange)="onTenderChange($event)">
-          <option value="">Select a tender</option>
+          <option value="">Auto-create from intake on upload</option>
           <option *ngFor="let tender of tenders()" [value]="tender.id">{{ tender.projectName }}</option>
         </select>
 
@@ -36,8 +55,10 @@ import {
         <label for="doc-file">File</label>
         <input id="doc-file" type="file" (change)="onFileSelected($event)" />
 
-        <button type="button" (click)="uploadSelectedFile()" [disabled]="!selectedTenderId() || !selectedFile() || loading()">Upload</button>
+        <button type="button" (click)="uploadSelectedFile()" [disabled]="!selectedFile() || loading()">Upload</button>
         <button type="button" (click)="triggerAnalysis()" [disabled]="!selectedTenderId() || loading()">Trigger Analysis</button>
+        <p class="hint" *ngIf="!selectedTenderId()">No tender selected: upload will create an internal analysis record automatically.</p>
+        <p class="hint" *ngIf="selectedTenderId() && !selectedFile()">Choose a file to enable upload.</p>
       </article>
 
       <article class="panel" *ngIf="progress() as p">
@@ -60,6 +81,7 @@ import {
           <ul>
             <li *ngFor="let doc of documents()">
               <button type="button" (click)="parseDocument(doc.id)">Parse</button>
+              <button type="button" (click)="summarizeDocument(doc.id)" [disabled]="loading()">Summarize</button>
               {{ doc.fileName }} - {{ doc.status }}
             </li>
           </ul>
@@ -67,18 +89,15 @@ import {
         </div>
 
         <div>
-          <h3>Latest Parse Result</h3>
+          <h3>Latest Summary</h3>
+          <p *ngIf="summaryResult()?.summaryGeneratedAt">Generated: {{ summaryResult()?.summaryGeneratedAt | date: 'medium' }}</p>
+          <p *ngIf="summaryTeaser">{{ summaryTeaser }}<span *ngIf="summaryTooLong">...</span></p>
+          <p *ngIf="!summaryTeaser">No summary generated yet. Use Summarize on a document.</p>
+          <a [routerLink]="'/summary'" [queryParams]="{ tenderId: selectedTenderId() }">Open Summary Workspace</a>
+
+          <h4>Latest Parse Status</h4>
           <p>Document: {{ parseResult()?.documentId || 'N/A' }}</p>
           <p>Clause Count: {{ parseResult()?.clauseCount ?? 'N/A' }}</p>
-          <p>Source Types: {{ (parseResult()?.sourceTypes || []).join(', ') || 'N/A' }}</p>
-          <p>Table Rows: {{ parseResult()?.tableRowCount ?? 0 }}</p>
-          <p>OCR Hook Triggered: {{ parseResult()?.ocrHookTriggered ? 'Yes' : 'No' }}</p>
-          <p>Fallback Used: {{ parseResult()?.usedFallback ? 'Yes' : 'No' }}</p>
-          <ul>
-            <li *ngFor="let clause of (parseResult()?.clauses || [])">
-              {{ clause.type }} - {{ clause.importance }} - {{ clause.sourceType }} - {{ clause.clauseText }}
-            </li>
-          </ul>
         </div>
       </article>
 
@@ -103,6 +122,8 @@ import {
       .controls { grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; }
       .two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       select, input, button { padding: .5rem; }
+      .hint { grid-column: 1 / -1; margin: 0; opacity: .8; }
+      .muted { opacity: .8; margin: 0; }
       ul { margin: 0; padding-left: 1rem; }
       @media (max-width: 1200px) { .controls { grid-template-columns: 1fr; } .two-col { grid-template-columns: 1fr; } }
     `
@@ -114,13 +135,21 @@ export class DocumentsComponent implements OnInit, OnDestroy {
   readonly selectedFile = signal<File | null>(null);
   readonly documents = signal<DocumentDto[]>([]);
   readonly parseResult = signal<ParsedDocumentResult | null>(null);
+  readonly summaryResult = signal<DocumentSummaryResponse | null>(null);
   readonly progress = signal<TenderProgressDto | null>(null);
   readonly jobTrigger = signal<JobTriggerResponse | null>(null);
   readonly filteredUpdates = signal<TenderStageUpdate[]>([]);
   readonly loading = signal(false);
   readonly error = signal('');
 
+  readonly industries = ['IT', 'Healthcare', 'Finance', 'Manufacturing', 'Energy', 'Telecom', 'Retail', 'Logistics', 'Construction', 'Government'];
+
   notes = '';
+  intake = {
+    projectName: '',
+    industry: 'IT',
+    countryCode: 'SA'
+  };
   private progressPollHandle: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -168,6 +197,7 @@ export class DocumentsComponent implements OnInit, OnDestroy {
     this.tenderContextService.setSelectedTenderId(tenderId || null);
     this.jobTrigger.set(null);
     this.parseResult.set(null);
+    this.summaryResult.set(null);
 
     if (!tenderId) {
       this.documents.set([]);
@@ -188,25 +218,32 @@ export class DocumentsComponent implements OnInit, OnDestroy {
   }
 
   uploadSelectedFile(): void {
-    const tenderId = this.selectedTenderId();
     const file = this.selectedFile();
 
-    if (!tenderId || !file) {
+    if (!file) {
       return;
     }
 
     this.loading.set(true);
     this.error.set('');
-    this.workflowService.uploadDocument(tenderId, file, this.notes || undefined).subscribe({
-      next: () => {
-        this.loading.set(false);
-        this.selectedFile.set(null);
-        this.notes = '';
-        this.refreshDocuments(tenderId);
+
+    const selectedTenderId = this.selectedTenderId();
+    if (selectedTenderId) {
+      this.uploadToTender(selectedTenderId, file);
+      return;
+    }
+
+    const payload = this.buildTenderPayload(file.name);
+    this.workflowService.createTender(payload).subscribe({
+      next: (createdTender) => {
+        this.tenders.set([createdTender, ...this.tenders()]);
+        this.selectedTenderId.set(createdTender.id);
+        this.tenderContextService.setSelectedTenderId(createdTender.id);
+        this.uploadToTender(createdTender.id, file);
       },
       error: () => {
         this.loading.set(false);
-        this.error.set('Document upload failed.');
+        this.error.set('Unable to initialize tender analysis record from uploaded file.');
       }
     });
   }
@@ -273,6 +310,50 @@ export class DocumentsComponent implements OnInit, OnDestroy {
     this.filteredUpdates.set(updates);
   }
 
+  summarizeDocument(documentId: string): void {
+    this.loading.set(true);
+    this.error.set('');
+
+    this.workflowService.triggerDocumentSummary(documentId).subscribe({
+      next: (result) => {
+        this.summaryResult.set(result);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set('Summary generation failed.');
+      }
+    });
+  }
+
+  private uploadToTender(tenderId: string, file: File): void {
+    this.workflowService.uploadDocument(tenderId, file, this.notes || undefined).subscribe({
+      next: () => {
+        this.loading.set(false);
+        this.selectedFile.set(null);
+        this.notes = '';
+        this.refreshDocuments(tenderId);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set('Document upload failed.');
+      }
+    });
+  }
+
+  private buildTenderPayload(fileName: string): CreateTenderRequest {
+    const fallbackName = fileName.replace(/\.[^/.]+$/, '');
+    const projectName = this.intake.projectName.trim() || `Tender - ${fallbackName}`;
+
+    return {
+      projectName,
+      budget: 1,
+      industry: this.intake.industry,
+      countryCode: (this.intake.countryCode || 'SA').trim().toUpperCase(),
+      description: 'Auto-created for tender analysis intake.'
+    };
+  }
+
   private getInitialTenderId(tenders: TenderDto[]): string | null {
     if (tenders.length === 0) {
       return null;
@@ -284,5 +365,13 @@ export class DocumentsComponent implements OnInit, OnDestroy {
     }
 
     return tenders[0].id;
+  }
+
+  get summaryTeaser(): string {
+    return this.summaryResult()?.detailedSummary?.slice(0, 250) ?? '';
+  }
+
+  get summaryTooLong(): boolean {
+    return (this.summaryResult()?.detailedSummary?.length ?? 0) > 250;
   }
 }

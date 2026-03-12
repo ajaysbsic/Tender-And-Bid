@@ -2,10 +2,41 @@ html, body {
   margin: 0;
   padding: 0;
   font-family: Inter, Segoe UI, Arial, sans-serif;
-  background: #121212;
-  color: #f2f2f2;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(124, 92, 255, 0.18), transparent 34%),
+    radial-gradient(circle at 88% 10%, rgba(0, 194, 255, 0.14), transparent 30%),
+    linear-gradient(180deg, #0c1020 0%, #0e1427 48%, #0f1222 100%);
+  color: var(--text-primary);
+  min-height: 100%;
 }
 
 * {
   box-sizing: border-box;
+}
+
+a {
+  color: inherit;
+}
+
+input,
+select,
+button,
+textarea {
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  border: 1px solid var(--border-muted);
+  border-radius: .6rem;
+}
+
+button {
+  border: 1px solid var(--border-muted);
+  border-radius: .65rem;
+  color: var(--text-primary);
+  background: linear-gradient(90deg, rgba(124, 92, 255, 0.32), rgba(0, 194, 255, 0.25));
 }

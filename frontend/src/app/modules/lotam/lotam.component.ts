@@ -2,7 +2,7 @@ import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
-import { LotamComparisonResultDto, LotamWinnerDto, TenderDto } from '../../core/models/workflow.models';
+import { CreateTenderRequest, LotamComparisonResultDto, TenderDto } from '../../core/models/workflow.models';
 import { TenderContextService } from '../../core/services/tender-context.service';
 import { WorkflowService } from '../../core/services/workflow.service';
 
@@ -15,9 +15,12 @@ import { WorkflowService } from '../../core/services/workflow.service';
       <h2>LOTAM Comparison</h2>
 
       <article class="panel">
+        <h3>Upload-first LOTAM analysis</h3>
+        <p class="muted">Upload tender + LOTAM files directly. If no tender is selected, the system auto-creates an internal Saudi analysis record.</p>
+
         <label for="lotam-tender">Tender</label>
         <select id="lotam-tender" [ngModel]="selectedTenderId()" (ngModelChange)="onTenderChange($event)">
-          <option value="">Select a tender</option>
+          <option value="">Auto-create from uploaded files</option>
           <option *ngFor="let tender of tenders()" [value]="tender.id">{{ tender.projectName }} ({{ tender.countryCode }})</option>
         </select>
 
@@ -30,7 +33,7 @@ import { WorkflowService } from '../../core/services/workflow.service';
         </p>
       </article>
 
-      <article class="panel" *ngIf="selectedTenderId()">
+      <article class="panel">
         <h3>Upload for Comparison</h3>
         <label for="tender-file">Tender PDF/File</label>
         <input id="tender-file" type="file" (change)="onTenderFileSelected($event)" />
@@ -44,6 +47,8 @@ import { WorkflowService } from '../../core/services/workflow.service';
         <button type="button" (click)="analyze()" [disabled]="!canAnalyze() || loading()">Run LOTAM Analysis</button>
       </article>
 
+      <p *ngIf="error()">{{ error() }}</p>
+
       <article class="panel" *ngIf="result() as data">
         <h3>Result</h3>
         <p>LOTAM applied: {{ data.lotamApplied ? 'Yes' : 'No' }}</p>
@@ -51,6 +56,8 @@ import { WorkflowService } from '../../core/services/workflow.service';
         <p>{{ data.eligibilitySummary }}</p>
         <p>Requirement match: {{ data.requirementMatchScore }}</p>
         <p>Confidence: {{ data.confidenceScore }}</p>
+        <p>Evaluated companies: {{ data.evaluatedCompanyCount }}</p>
+        <p>Eligible companies: {{ data.eligibleCompanyCount }}</p>
         <p *ngIf="data.fallbackFlowMessage">{{ data.fallbackFlowMessage }}</p>
 
         <h4>Key Factors</h4>
@@ -63,12 +70,23 @@ import { WorkflowService } from '../../core/services/workflow.service';
           <li *ngFor="let reason of data.ineligibilityReasons">{{ reason }}</li>
         </ul>
 
-        <h4>Top Winning Companies</h4>
+        <h4>Eligible Companies</h4>
         <ul>
-          <li *ngFor="let winner of data.topWinningCompanies">
-            {{ winner.companyName }} - {{ winner.wonTenderCount }} wins ({{ winner.primaryIndustry }})
+          <li *ngFor="let company of data.eligibleCompanies">
+            <strong>{{ company.companyName }}</strong> - Match {{ company.matchScore }}
+            <ul>
+              <li *ngFor="let reason of company.reasons">{{ reason }}</li>
+            </ul>
           </li>
-          <li *ngIf="data.topWinningCompanies.length === 0">No winner data available.</li>
+          <li *ngIf="data.eligibleCompanies.length === 0">No eligible companies found in uploaded LOTAM list.</li>
+        </ul>
+
+        <h4>Company Evaluations</h4>
+        <ul>
+          <li *ngFor="let company of data.companyEvaluations">
+            <strong>{{ company.companyName }}</strong> - {{ company.isEligible ? 'Eligible' : 'Not Eligible' }} - Match {{ company.matchScore }}
+            <p *ngIf="company.missingRequirements.length > 0">Missing: {{ company.missingRequirements.slice(0, 3).join(' | ') }}</p>
+          </li>
         </ul>
 
         <h4>Tender Document Extraction</h4>
@@ -77,6 +95,7 @@ import { WorkflowService } from '../../core/services/workflow.service';
         <p>Table Rows: {{ data.tenderDocumentExtraction.tableRowCount }}</p>
         <p>OCR Hook: {{ data.tenderDocumentExtraction.ocrHookTriggered ? 'Yes' : 'No' }}</p>
         <p>Fallback: {{ data.tenderDocumentExtraction.usedFallback ? 'Yes' : 'No' }}</p>
+        <p>Quality: {{ data.tenderDocumentExtraction.extractionQualityBand }} ({{ data.tenderDocumentExtraction.extractionQualityScore }})</p>
 
         <h4>LOTAM Document Extraction</h4>
         <p>Clauses: {{ data.lotamDocumentExtraction.clauseCount }}</p>
@@ -84,16 +103,9 @@ import { WorkflowService } from '../../core/services/workflow.service';
         <p>Table Rows: {{ data.lotamDocumentExtraction.tableRowCount }}</p>
         <p>OCR Hook: {{ data.lotamDocumentExtraction.ocrHookTriggered ? 'Yes' : 'No' }}</p>
         <p>Fallback: {{ data.lotamDocumentExtraction.usedFallback ? 'Yes' : 'No' }}</p>
+        <p>Quality: {{ data.lotamDocumentExtraction.extractionQualityBand }} ({{ data.lotamDocumentExtraction.extractionQualityScore }})</p>
       </article>
 
-      <article class="panel" *ngIf="!result() && winners().length > 0">
-        <h3>Historical Winners</h3>
-        <ul>
-          <li *ngFor="let winner of winners()">
-            {{ winner.companyName }} - {{ winner.wonTenderCount }} wins ({{ winner.primaryIndustry }})
-          </li>
-        </ul>
-      </article>
     </section>
   `,
   styles: [
@@ -110,9 +122,9 @@ export class LotamComponent implements OnInit {
   readonly tenders = signal<TenderDto[]>([]);
   readonly selectedTenderId = signal('');
   readonly selectedTender = signal<TenderDto | null>(null);
-  readonly winners = signal<LotamWinnerDto[]>([]);
   readonly result = signal<LotamComparisonResultDto | null>(null);
   readonly loading = signal(false);
+  readonly error = signal('');
   readonly topWinners = signal(5);
 
   private tenderFile: File | null = null;
@@ -147,19 +159,12 @@ export class LotamComponent implements OnInit {
     this.selectedTender.set(current);
 
     if (!tenderId) {
-      this.winners.set([]);
       return;
     }
 
     if (!this.isSaudiSelected()) {
-      this.winners.set([]);
       return;
     }
-
-    this.workflowService.getLotamWinners(tenderId, this.topWinners()).subscribe({
-      next: (data) => this.winners.set(data),
-      error: () => this.winners.set([])
-    });
   }
 
   onTenderFileSelected(event: Event): void {
@@ -173,7 +178,7 @@ export class LotamComponent implements OnInit {
   }
 
   canAnalyze(): boolean {
-    return !!this.selectedTenderId() && !!this.tenderFile && !!this.lotamFile;
+    return !!this.tenderFile && !!this.lotamFile;
   }
 
   isSaudiSelected(): boolean {
@@ -187,7 +192,33 @@ export class LotamComponent implements OnInit {
     }
 
     this.loading.set(true);
-    this.workflowService.analyzeLotam(this.selectedTenderId(), this.tenderFile, this.lotamFile, this.topWinners()).subscribe({
+    this.error.set('');
+
+    const selectedTenderId = this.selectedTenderId();
+    if (selectedTenderId) {
+      this.runLotamAnalysis(selectedTenderId, this.tenderFile, this.lotamFile);
+      return;
+    }
+
+    const payload = this.buildLotamTenderPayload(this.tenderFile.name);
+    this.workflowService.createTender(payload).subscribe({
+      next: (createdTender) => {
+        this.tenders.set([createdTender, ...this.tenders()]);
+        this.selectedTenderId.set(createdTender.id);
+        this.tenderContextService.setSelectedTenderId(createdTender.id);
+        this.selectedTender.set(createdTender);
+        this.runLotamAnalysis(createdTender.id, this.tenderFile!, this.lotamFile!);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.result.set(null);
+        this.error.set('Failed to initialize LOTAM analysis record.');
+      }
+    });
+  }
+
+  private runLotamAnalysis(tenderId: string, tenderFile: File, lotamFile: File): void {
+    this.workflowService.analyzeLotam(tenderId, tenderFile, lotamFile, this.topWinners()).subscribe({
       next: (data) => {
         this.result.set(data);
         this.loading.set(false);
@@ -195,8 +226,20 @@ export class LotamComponent implements OnInit {
       error: () => {
         this.result.set(null);
         this.loading.set(false);
+        this.error.set('LOTAM analysis failed.');
       }
     });
+  }
+
+  private buildLotamTenderPayload(fileName: string): CreateTenderRequest {
+    const fallbackName = fileName.replace(/\.[^/.]+$/, '');
+    return {
+      projectName: `LOTAM Intake - ${fallbackName}`,
+      budget: 1,
+      industry: 'Government',
+      countryCode: 'SA',
+      description: 'Auto-created for LOTAM eligibility analysis.'
+    };
   }
 
   private getInitialTenderId(tenders: TenderDto[]): string | null {

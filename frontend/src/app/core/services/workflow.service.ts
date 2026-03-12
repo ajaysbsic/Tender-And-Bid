@@ -9,8 +9,10 @@ import {
   BidDecisionDto,
   ComplianceAssessmentDto,
   CostSheetDto,
+  CreateTenderRequest,
   DashboardSummaryDto,
   DocumentDto,
+  DocumentSummaryResponse,
   EstimateCostRequest,
   FeasibilityAssessmentDto,
   FullAnalysisRunResponse,
@@ -40,12 +42,48 @@ export class WorkflowService {
     return this.http.get<PaginatedResponse<TenderDto>>(`${this.apiBaseUrl}/tenders`, { params });
   }
 
+  createTender(payload: CreateTenderRequest): Observable<TenderDto> {
+    return this.http.post<TenderDto>(`${this.apiBaseUrl}/tenders`, payload);
+  }
+
   runFullAnalysis(tenderId: string): Observable<FullAnalysisRunResponse> {
     return this.http.post<FullAnalysisRunResponse>(`${this.apiBaseUrl}/TenderAnalysis/${tenderId}/run`, {});
   }
 
   getLatestAnalysis(tenderId: string): Observable<TenderAnalysisDto> {
     return this.http.get<TenderAnalysisDto>(`${this.apiBaseUrl}/TenderAnalysis/${tenderId}`);
+  }
+
+  getSummary(tenderId: string): Observable<{
+    detailedSummary?: string;
+    summaryGeneratedAt?: string;
+    deadlineExtractionStatus?: string;
+    extractedTenderDeadline?: string;
+    extractedDeadlineConfidence?: number;
+    extractionQualityScore?: number;
+    extractionQualityBand?: string;
+  }> {
+    return this.http.get<{
+      detailedSummary?: string;
+      summaryGeneratedAt?: string;
+      deadlineExtractionStatus?: string;
+      extractedTenderDeadline?: string;
+      extractedDeadlineConfidence?: number;
+      extractionQualityScore?: number;
+      extractionQualityBand?: string;
+    }>(
+      `${this.apiBaseUrl}/TenderAnalysis/${tenderId}/summary`
+    );
+  }
+
+  downloadSummary(tenderId: string): Observable<Blob> {
+    return this.http.get(`${this.apiBaseUrl}/TenderAnalysis/${tenderId}/summary/download`, {
+      responseType: 'blob'
+    });
+  }
+
+  triggerDocumentSummary(documentId: string): Observable<DocumentSummaryResponse> {
+    return this.http.post<DocumentSummaryResponse>(`${this.apiBaseUrl}/Documents/${documentId}/summarize`, {});
   }
 
   getLatestCompliance(tenderId: string): Observable<ComplianceAssessmentDto> {
