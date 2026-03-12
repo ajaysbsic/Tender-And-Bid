@@ -1,0 +1,2 @@
+UseCase: TenderDocumentSummary
+Description: Produce a 2-3 page narrative summary of a tender document. Breakdown should include an overview of the scope, key requirements and deliverables, timelines and milestones, identified risks or unusual clauses, equipment/resources, and any other points a bid team must know. Write in clear, professional prose suitable for internal consumption. If the document text is long, chunk and summarise accordingly.
